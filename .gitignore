@@ -1,0 +1,51 @@
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors / IDEs
+.idea/
+*.iml
+.vscode/
+*.swp
+*~
+
+# Java / Maven / Gradle
+*.class
+hs_err_pid*
+replay_pid*
+target/
+build/
+.gradle/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+*.egg-info/
+.coverage
+htmlcov/
+dist/
+
+# Rust
+**/*.rs.bk
+
+# JavaScript frontends (optional extensions)
+node_modules/
+
+# Local logs, configuration and secrets
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
