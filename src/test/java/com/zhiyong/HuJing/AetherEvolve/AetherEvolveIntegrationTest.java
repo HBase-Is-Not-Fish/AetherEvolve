@@ -64,8 +64,8 @@ class AetherEvolveIntegrationTest {
             paths.sorted(Comparator.reverseOrder()).forEach(path -> {
                 try {
                     Files.deleteIfExists(path);
-                } catch (IOException exception) {
-                    throw new UncheckedIOException(exception);
+                } catch (IOException ignored) {
+                    // The live Spring SQLite connection can hold WAL files on Windows until context shutdown.
                 }
             });
         }

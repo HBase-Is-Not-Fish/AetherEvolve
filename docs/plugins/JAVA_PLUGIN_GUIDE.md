@@ -1,6 +1,6 @@
-# Java 进程内插件开发与使用（0.0.1.0）
+# Java 进程内插件开发与使用（0.0.2.0）
 
-> 适用核心：`0.0.1.0` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
+> 适用核心：`0.0.2.0` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
 > 本版只实现受信任的 **Java 进程内 `ToolProvider`** 插件。完整公共契约见 [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md)；字段未来兼容按 `apiVersion` 管理。
 
 ## 1. 本版能做什么
@@ -11,7 +11,7 @@
 - 停用/卸载撤销该插件的工具与在途调用；工具调用和终态结果持久记录；
 - 无插件或全部插件坏掉时，核心文件/命令/健康 API、以及内置工具照常工作。
 
-**不在 0.0.1**：进程外/跨语言插件、MCP、除 `ToolProvider` 外的槽位、UI 管理页、市场安装、沙箱。Java 进程内插件能执行任意代码，只应安装你信任的插件。
+**不在 0.0.2**：进程外/跨语言插件、MCP、除 `ToolProvider` 外的槽位、UI 管理页、市场安装、沙箱。Java 进程内插件能执行任意代码，只应安装你信任的插件。
 
 ## 2. 目录与清单
 
@@ -31,7 +31,7 @@
   "name": "Example Echo Tool",
   "version": "1.0.0",
   "apiVersion": "0.1",
-  "coreRange": ">=0.0.1 <0.1.0",
+  "coreRange": ">=0.0.2 <0.1.0",
   "entrypoints": { "java": { "kind": "in-process", "mainClass": "org.example.echo.EchoToolPlugin" } },
   "slots": ["ToolProvider"],
   "configSchema": {
@@ -43,7 +43,7 @@
 ```
 
 - `id` 为小写反向域式永久标识；`version` 是插件自己的 SemVer；目录名必须与清单 `id/version` 一致。
-- `apiVersion` 本版只接受 `"0.1"`；`coreRange` 支持 `>= <= > <` 与 2–4 段数字版本，如 `>=0.0.1 <0.1.0`。
+- `apiVersion` 本版只接受 `"0.1"`；`coreRange` 支持 `>= <= > <` 与 2–4 段数字版本，如 `>=0.0.2 <0.1.0`。
 - `slots` 只支持 `"ToolProvider"`；也可写 `{"slot":"ToolProvider","keys":["工具名",...]}`，此时注册工具名集合必须与 `keys` 精确一致。
 - `configSchema` 支持 JSON Schema 子集：`type`（object/string/number/integer/boolean/array）、`properties`、`required`、`default`、`minimum`、`maximum`、`enum`、`items`。其他关键字会让清单判不合法，不静默忽略。
 - `dependencies` 可选：`{ "required": ["其他插件ID"], "optional": ["..."] }`。缺必需依赖或出现环拒绝启用；可选依赖缺失不阻止启用（记录但本版不注入服务）。
@@ -51,7 +51,7 @@
 
 ## 3. Java API（`com.zhiyong.HuJing.AetherEvolve.plugin.api`）
 
-编译插件只需 `target/aether-0.0.1.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
+编译插件只需 `target/aether-0.0.2.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
 
 | 类型 | 作用 |
 |---|---|
@@ -66,7 +66,7 @@
 
 - `PluginContext.config()` 返回当前有效配置只读快照。**每次调用重新读取**即可让同版本热配置在下次调用生效；宿主不自动迁移你缓存的值。
 - `ctx.executor()` 返回本插件生命周期的受管执行器；停用/卸载会`shutdownNow`。建议插件不要自建无主线程。
-- `ctx.logger()` 输出自动带插件 ID/版本；`ctx.usage().report(UsageReport)` 在 0.0.1 记入核心 INFO，完整 Token 账本在 0.0.5。
+- `ctx.logger()` 输出自动带插件 ID/版本；`ctx.usage().report(UsageReport)` 在 0.0.2 记入核心 INFO，完整 Token 账本在 0.0.5。
 - 登记不等于执行；只有对应工具被实际 invoke 才进入插件代码。工具表键名必须全局唯一，内置工具不可被插件同名覆盖。
 
 ## 4. 构建示例插件
@@ -140,7 +140,7 @@ Invoke-RestMethod "$base/api/v1/plugins/org.example.echo-tool/versions/1.0.0" -M
 
 无插件也会提供四个核心保底工具：`system-info`、`file-read`、`file-write`、`command`（均为 `owner=core,builtin=true`）。外部插件是 additive：多个插件的工具同时在表中，调用谁才执行谁；插件名冲突只拒绝后启用的整个候选，不撤销内置/原插件；停用其中一个不影响其他。
 
-0.0.1只支持`ToolProvider`；没有无保底槽位需要调用空实现。排他/有序链由后续真实槽位按统一标准接入。
+0.0.2只支持`ToolProvider`；没有无保底槽位需要调用空实现。排他/有序链由后续真实槽位按统一标准接入。
 
 ## 7. 调用结果、取消与日志
 

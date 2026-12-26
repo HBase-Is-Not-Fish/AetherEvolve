@@ -7,7 +7,7 @@
 
 ## 现在就能看到什么
 
-截至 2026-12-26，`0.0.0.0` 已作为 Pre-release 发布，源码继续推进到 **`0.0.1.0`：微内核、可热插拔 Java 进程内插件宿主与内置工具保底**。项目仍在早期，不是稳定发行版。
+截至 2026-12-26，`0.0.0.0` 已作为 Pre-release 发布，`0.0.1.0` 提供微内核插件宿主，源码继续推进到 **`0.0.2.0`：任务 DAG 内核与持久化检查点续跑**。项目仍在早期，不是稳定发行版。
 
 现在已有：
 
@@ -16,12 +16,13 @@
 - 命令与脚本执行返回退出码、stdout、stderr 和完整日志位置；支持超时强杀与 `Idempotency-Key` 幂等重放。
 - **Vben Admin 5.7.0 管理台**（MIT）：同源托管，默认管理员登录后有太衍自己的工作台，可在浏览器上传、下载、执行脚本并查看结果。
 - 同一份后端构建产物已在 Windows 与 Ubuntu 节点上通过 HTTP 和真实浏览器验证；文件、命令与路径接口使用当前操作系统的本地能力。
-- **Java 插件宿主（`0.0.1.0`）**：纯 JDK `aether-plugin-api`，`ToolProvider` 共存追加，插件自带依赖与类加载隔离；运行中可安装/启用、热升级/降级、停用、卸载而不重启 JVM。示例和完整接口见[插件文档](docs/plugins/README.md)。
+- **Java 插件宿主（`0.0.1.0` 引入）**：纯 JDK `aether-plugin-api`，`ToolProvider` 共存追加，插件自带依赖与类加载隔离；运行中可安装/启用、热升级/降级、停用、卸载而不重启 JVM。示例和完整接口见[插件文档](docs/plugins/README.md)。
 - 工具调用统一返回状态/错误/日志引用并持久留痕；核心内置 `system-info`、`file-read`、`file-write`、`command` 四个保底工具。
+- **任务 DAG 内核（`0.0.2.0`）**：节点/依赖/状态、本地并行分支与汇合、SQLite 检查点与重启续跑、运行中增删/替换尚未执行的节点；已确认完成的节点不重复有副作用的执行。
 
 还没做到：
 
-- 没有发布稳定版本；`0.0.1.0` 仍在发版验证中，当前开发重点仍是插件宿主。
+- 没有发布稳定版本；`0.0.2.0` 仍在开发验证中，当前重点是 DAG 内核；尚无模型规划/ReAct 或聊天入口。
 - 还没有递归式自我改进、自主改码、影子接班或自动增殖的完整闭环。
 - 插件宿主目前只支持受信任的 Java 进程内 `ToolProvider`；模型/路由/UI等槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
 
@@ -34,7 +35,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.1.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 完整的构建、运行、API、测试命令、默认样板账号与当前安全限制见[快速开始](docs/getting-started.md)。也可以直接运行公开脚本 `scripts\build.ps1`（Windows）或 `scripts/build.sh`（Linux）。
