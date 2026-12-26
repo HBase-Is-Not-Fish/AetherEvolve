@@ -1,0 +1,19 @@
+{
+  "title": "Demos",
+  "antd": "Ant Design Vue",
+  "vben": {
+    "title": "Project",
+    "about": "About · Vben",
+    "aether-about": "About · AetherEvolve",
+    "resources": "Vben",
+    "document": "Docs · Vben",
+    "github": "GitHub · Vben",
+    "aether-document": "Docs · AetherEvolve",
+    "aether-github": "GitHub · AetherEvolve",
+    "antdv": "Ant Design Vue Version",
+    "antdv-next": "Antdv Next Version",
+    "naive-ui": "Naive UI Version",
+    "element-plus": "Element Plus Version",
+    "tdesign": "TDesign Vue Version"
+  }
+}

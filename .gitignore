@@ -39,12 +39,19 @@ dist/
 
 # JavaScript frontends (optional extensions)
 node_modules/
+# Upstream Vben CI workflows are not part of this project's release process.
+web/.github/
 
 # Local logs, configuration and secrets
 *.log
 .env
 .env.*
 !.env.example
+# Vben app build-time public defaults (no secrets); required for a fresh clone to build the same UI.
+!web/apps/web-antd/.env
+!web/apps/web-antd/.env.production
+!web/apps/web-antd/.env.development
+!web/apps/web-antd/.env.analyze
 *.pem
 *.key
 *.p12

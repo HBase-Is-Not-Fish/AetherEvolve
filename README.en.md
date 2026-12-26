@@ -2,75 +2,82 @@
 
 [简体中文](README.md) ｜ English
 
-> An open-source agent that tries to make “getting better at getting better” an ordinary, daily fact.  
-> This is very early work. There is no stable release or installable package yet. Think of this page as a blueprint laid out on the table.
+> An open-source agent that tries to make “getting better at getting better” an everyday engineering practice.
+> The project is early. This page separates what already runs, where it is going, and the boundaries we keep in the open.
+
+## What exists today
+
+As of 2026-12-26, the repository contains a first runnable vertical slice, **`0.0.0.0`**, exercised separately on Windows 11 and Ubuntu 26.04.1 LTS Desktop. It is not a stable release and there is no downloadable production package yet; development validation is done from source.
+
+Available now:
+
+- **Spring Boot 4.2.1 backend** (Java 25 bytecode): login, health and version queries, file upload/download, and command or script execution.
+- Uploads verify length and SHA-256 before atomically replacing the target; downloads return the length and SHA-256.
+- Command and script execution returns the exit code, stdout, stderr and full log locations, with timeout termination and `Idempotency-Key` replay protection.
+- A **Vben Admin 5.7.0 console** (MIT), served from the same origin, with an AetherEvolve workspace where an administrator can upload and download files, run scripts and inspect results in a browser.
+- The same backend artifact has been verified over HTTP and in a real browser on both Windows and Ubuntu nodes; file, command and path operations use the local capabilities of the current operating system.
+
+Not yet done:
+
+- No stable release. `0.0.0.0` still needs automated tests, distribution work and more environment coverage.
+- There is no complete loop for recursive self-improvement, autonomous code changes, shadow takeover or automatic teammate propagation.
+- Hot-pluggable plugins, cluster discovery and cross-machine task graphs belong to later work. They are not available today.
+
+## Build and run from source
+
+You need JDK 25 or newer, Maven 3.9.11+/3.10.x, Node 22 and pnpm 10. Build the Vben console first, then run the backend tests and package:
+
+```powershell
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web run build:antd
+mvn -B test
+mvn -B -DskipTests package
+java -jar target/aether-0.0.0.0.jar --server.address=127.0.0.1 --server.port=8080
+```
+
+See the [getting started guide](docs/getting-started.md) (Chinese) for full build/run/API/test commands, the default sample account and current security limitations. Public helper scripts are available at `scripts\build.ps1` (Windows) and `scripts/build.sh` (Linux).
+
+## Where it is going
+
+AetherEvolve is not aimed at being another chat window. It aims to turn **recursive self-improvement** into something real that happens on servers: notice a weakness, propose a change, write it, run regression evidence, validate it safely, and decide whether to adopt it. A failed pre-release check rolls back.
+
+It should also grow new agent helpers as needed, so teammates with different specialties and versions do their part and return when the job is done. A node should be able to work proactively and also be called over HTTP by a general-purpose agent such as DSH or another captain. These are directions, not a claim of current completeness.
+
+Windows and Linux are **equal peer nodes from day one**, with no superior client edition or inferior server edition. The core evolves along the long-lived **`1.0.Z.A`** line towards a single-node self-evolution and captain–teammate system. Cluster capabilities are not a separate core version line: they belong to the optional, installable official **Tongchen** suite selected from the **Ruochong** plugin library, covering discovery, remote calls, cross-machine DAGs and shared storage. The user decides whether to install it; the core must not depend on any plugin to work.
+
+The official core is Java only. Python, C#/.NET and other runtimes may be discovered and used temporarily by a captain according to the target machine's real environment: use an existing wheel where possible, build what is missing, and never hard-code one uniform toolchain or preinstall everything. Open protocols and community ecosystems are welcome for other languages, platforms and implementations.
 
 ## Where it comes from
 
-Some projects begin with a pitch deck. This one began in a bank data center, on an intranet, with a configuration file nobody dared to touch.
+This story does not begin in a paper.
 
-It is a best practice from the intranet of a bank data center in one of China’s directly-administered municipalities, rebuilt here in the open. The place had many servers, many applications, many environments, and a great deal of hard-won knowledge about which configuration should talk to which database — knowledge that used to pass from person to person, by word of mouth. Then a small, clumsy Spring Boot tool learned to read the comments inside those files and set the right switches. Packaging and deployment stopped being a guessing game. We called it **AutoPackage**.
+It began on the intranet of a bank data center in a municipality directly under China’s central government, in hard-won production practice: many servers, many applications, many environments, and a great deal of knowledge about which database and which switch belonged together. That knowledge used to travel only by word of mouth. A small, clumsy Spring Boot tool learned to read configuration comments and take packaging and deployment out of repeated guesswork. We called it **AutoPackage**. It learned to upload, execute and restart; to hand its tools to other agents; to wait, break a job down and get back up after a fall.
 
-That was only the beginning. It learned to upload, run, and restart itself. It learned to hand its tools to other agents. It learned to talk with people through its own page, to remember, to wait, to break a job down and climb back up when it fell. Then came a second self watching the first, then teammates, then a task graph stretching across machines.
+No intranet code or document is brought out. Every line here is written fresh in public from the memory of that road. AutoPackage is the unnumbered prologue; the real AetherEvolve starts at `0.0.0.0`: first do the honest work of hands that can reach a server, then grow memory, collaboration and self-improvement step by step.
 
-And one day we noticed that we could no longer keep up with how fast it was changing itself.
+## How we build it
 
-That is where AetherEvolve comes from.
-
-No code or document from the intranet is brought out. Every line here is written fresh in public, from the memory of that road. AutoPackage is the unnumbered prologue. The real AetherEvolve starts at **`0.0.1.0`**.
-
-## What it is trying to become
-
-AetherEvolve is not another chat window. It is an attempt to turn **Recursive Self-Improvement (RSI)** from an abbreviation in papers into something that happens on real servers, on real days.
-
-It should be able to see its own weak spots, propose a change, write it, test it, prove it has not broken what already worked, and then upgrade itself. If something goes wrong, it rolls back; when the fix is good, it rises again. It should be able to call new agent helpers into being when a task needs them — different trades, different versions, summoned for the work and sent home when it is done. Farther out, it should cross operating-system borders, so that Linux, Windows, and more devices can lend one another strength without pretending their differences do not exist.
-
-We are in no hurry to shout that we have arrived. We would rather walk, and leave a mark at every step:
-
-- **`1.0.0.0` — self-evolution, end to end.** *I recast myself — and dare to make a new heaven.*
-- **`2.0.0.0` — captains and self-propagating teammates.** A captain plans and coordinates; teammates come when needed and return when the work is done.
-- **`3.0.0.0` — cross-platform collaboration.** Not “my server” anymore, but machines and systems that can call on and look after one another.
-
-Between those marks lie many small versions. Each carries one theme, its own real acceptance tests, and its own line of poetry in Chinese and English. Those lines are not trophies for a bigger number. They are marks left at places we actually walked through. **No version is nobler than another.** Someone may need only MCP and a minimal ReAct loop, and stop there; that version can be their starting point. Someone else may pick up a branch halfway and track only its fixes. Both are welcome.
-
-We start with **Linux servers**. Java and Python stand as equal reference and demonstration implementations. Rust is reserved for major milestones, where a smaller, lighter package matters. OpenAI protocol is the official starting point; more protocols, platforms, and languages are left open to the people who want to build them. You do not have to believe the whole map at once. One module, one idea, is enough to begin.
-
-## How we are building it
-
-- **Small steps, each one checked.** Keep every step narrow enough to finish, and let reproducible acceptance tests speak. No adjective stands in for a reading; nothing is called done before it is.
-- **Whatever can vary should be configurable and replaceable.** Loop limits, step counts, budgets, heartbeats, replicas, routing, and operating profiles live in configuration. The same program can run quietly on a modest machine or push much harder in pre-production and production modes.
-- **Plugins first, but never at the mercy of a plugin.** With no external plugins installed, built-in fallbacks still do the whole job. An enabled plugin adds or replaces its part only when chosen to do so. If it fails, the system falls back to the built-in path and leaves a trace of what happened. Languages, model sources, tools, interfaces, and commercial add-ons can all grow as plugins.
-- **Openness is how we work, not a pose we strike.** The default web UI is only one possible face. Stable SDKs and event streams let Vue, Vben, other frameworks, and your own systems plug in. We are just as willing to call on external strengths such as Claude Code, Qoder, or Doubao’s working modes. Not everything has to be rebuilt from scratch. Getting the work done together matters more.
+- **Small steps, each one checked.** Keep each step narrow, make it real, and let reproducible validation speak. Never write down an unbuilt feature as if it were done.
+- **Whatever can vary should be configurable and replaceable.** Limits, budgets, heartbeats, routing and operating profiles belong in configuration, not hard-coded.
+- **Plugins first, but never at the mercy of a plugin.** The core still works without external plugins. A failing plugin should fall back to the built-in path and leave a trace instead of dragging the node down.
+- **Every reach leaves a trace.** Which files were handled, which scripts ran, which models were called: keep traceable logs and results.
+- **Openness is how we work.** The backend exposes APIs only. The bundled Vue 3 + Vben console is one possible face, not the only entrance; stable interfaces and event streams should let others replace the interface, use another client, or embed the core in their own system.
 
 ## All who come are guests
 
-You do not have to agree with us first.
+You do not have to accept the whole vision first. Take a piece of code, an API design, or one sentence that helps you keep walking. Use it commercially, fork it, embed it in your system, or simply read it and leave.
 
-Take one scheduling idea, one shadow process, or one sentence that helps you get through the day. Use it commercially. Fork it. Bury it inside your own system. Read it once and walk away without a word. You may dislike the project as a whole and still find a small piece of it useful. If it helps you at all, it has already done part of its work.
+Whatever language you speak, wherever you are, whatever machine you use, whether you are writing your first program or have spent half a lifetime in code, there is a chair for you. AetherEvolve is not competing for a crown. The sea is vast because it turns no river away.
 
-Whoever you are, whatever language you speak, wherever you live, whatever machine you have, whether you are writing your first program or have spent half a lifetime in code — there is a chair for you here. AetherEvolve is not here to replace anyone, and it is not competing for a crown. The sea is vast because it turns no river away.
+If this gives you a little curiosity, or you would like to see it take another step, leave a star, suggest an idea, fix a mistake, or stop by to see what it has grown today.
 
-If you also believe that a system can learn to make itself better, come back often. Leave a star, bring an idea, fix a mistake, or simply stop by to see what it has grown today. Every kind of visit is a good one.
+## License and thanks
 
-## An honest note
+Source code, tests and usage documentation use the [Apache License](LICENSE): use, modify, commercialize and redistribute them freely. The project name and marks are outside that grant. Attribution is in [NOTICE](NOTICE); third-party components and their original licenses are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Public usage documentation starts at [docs](docs/README.md).
 
-This project has been honest about its odds from the start: it will update slowly, and one day it may stop. Its founder has only two hands, and tokens cost money. It may grow into something formidable. It may also come to rest halfway up the mountain.
-
-Even then, every step already taken still counts. Every step can be somebody else’s starting point.
-
-The source code, tests, and usage documentation are released under the [Apache License 2.0](LICENSE): use them, change them, build a business on them, pass them on. Attribution is recorded in [NOTICE](NOTICE), and third-party components in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The project name and marks are not part of that grant. The design notes, theory, and course materials live elsewhere; you can attend a talk or commission a piece of work, and that is one of the ways this long walk keeps paying for its next mile.
-
-If any of this has made you a little curious, or if you would just like to see where it goes next, leave a star. It will not make the code smarter overnight. It will tell the next passer-by that someone is still here, working on a hard thing worth doing.
-
-## With thanks
-
-A list that will keep growing:
-
-To **Strata** and **Basalt**, for bringing Qwen4-35B-A3B and Qwen3.8-Flash up on local hardware. To **DeepSeek**, for open-sourcing DSH. To every Chinese open-source model, and to the engineers behind them who leave weights, papers, code, and patience behind for those who come next.
-
-And to everyone who writes down the road they walked. We are still on our way. When we get a little farther, we will come back and add more names.
+Thanks to **Vben Admin** for the console foundation (MIT); its copyright and permission notices remain in the repository and shipped artifacts. AetherEvolve's own code and documentation are not Vben, and do not borrow its author identity or imply endorsement. AetherEvolve's author is **虎鲸不是鱼**.
 
 ---
 
-**AetherEvolve**  
-It began in a machine room. It hopes to become a field of lights that can find and answer one another.
+**AetherEvolve**
+Recast yourself; dare to make a new day.

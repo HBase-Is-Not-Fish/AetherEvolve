@@ -1,0 +1,58 @@
+[CmdletBinding()]
+param(
+    [switch]$Offline,
+    [switch]$SkipInstall,
+    [switch]$SkipFrontend,
+    [switch]$SkipTests
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+
+function Invoke-BuildStep([string]$FilePath, [string[]]$Arguments) {
+    Write-Host "> $FilePath $($Arguments -join ' ')" -ForegroundColor Cyan
+    & $FilePath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$FilePath exited with code $LASTEXITCODE"
+    }
+}
+
+foreach ($tool in @('node', 'pnpm')) {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        throw "Required build tool '$tool' is not on PATH. See docs/getting-started.md."
+    }
+}
+$maven = Join-Path $repoRoot 'mvnw.cmd'
+if (-not (Test-Path -LiteralPath $maven)) {
+    $mavenCommand = Get-Command mvn -ErrorAction SilentlyContinue
+    if (-not $mavenCommand) { throw 'Neither mvnw.cmd nor Maven on PATH is available.' }
+    $maven = $mavenCommand.Source
+}
+
+Push-Location -LiteralPath $repoRoot
+try {
+    if (-not $SkipFrontend) {
+        if (-not $SkipInstall) {
+            Invoke-BuildStep 'pnpm' @('--dir', 'web', 'install', '--frozen-lockfile')
+        }
+        Invoke-BuildStep 'pnpm' @('--dir', 'web', 'run', 'build:antd')
+    }
+
+    $mavenCommon = @('-B')
+    if ($Offline) { $mavenCommon += '-o' }
+    if (-not $SkipTests) {
+        Invoke-BuildStep $maven ($mavenCommon + @('test'))
+    }
+    Invoke-BuildStep $maven ($mavenCommon + @('-DskipTests', 'package'))
+}
+finally {
+    Pop-Location
+}
+
+$jar = Join-Path $repoRoot 'target\aether-0.0.0.0.jar'
+if (-not (Test-Path -LiteralPath $jar)) {
+    throw "Build finished but jar was not produced: $jar"
+}
+$hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+Write-Host "Built: $jar" -ForegroundColor Green
+Write-Host "SHA256: $hash"
