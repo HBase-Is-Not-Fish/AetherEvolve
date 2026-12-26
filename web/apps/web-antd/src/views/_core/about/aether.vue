@@ -33,7 +33,7 @@ const buildPlugins = [
   <Page title="关于-太衍(AetherEvolve)">
     <template #description>
       <p class="mt-3 text-sm/6 text-foreground">
-        平权智能体节点 · HTTP 接管工作台 · 从 <span class="font-medium text-primary">0.0.0.0</span> 开始生长。
+                平权智能体节点 · HTTP 接管与插件宿主 · 步步生长。
       </p>
     </template>
 
@@ -46,7 +46,7 @@ const buildPlugins = [
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">当前核心版本</dt>
-          <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.0.0</code>（早期开发验证中）</dd>
+              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.1.0</code>（微内核插件宿主，早期开发验证中）</dd>
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">作者</dt>

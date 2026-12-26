@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { useAccessStore } from '@vben/stores';
@@ -16,6 +16,49 @@ const script = ref("echo 'hello from AetherEvolve'");
 const timeoutMs = ref(300000);
 const busy = ref(false);
 const fileInput = ref<HTMLInputElement>();
+const hostOs = ref('');
+const appUptimeAtCheck = ref<null | number>(null);
+const hostUptimeAtCheck = ref<null | number>(null);
+const uptimeAnchorAt = ref(Date.now());
+const now = ref(Date.now());
+let clockHandle: ReturnType<typeof setInterval> | undefined;
+
+const appElapsedMs = computed(() =>
+  appUptimeAtCheck.value === null ? null : appUptimeAtCheck.value + Math.max(0, now.value - uptimeAnchorAt.value),
+);
+const hostElapsedMs = computed(() =>
+  hostUptimeAtCheck.value === null ? null : hostUptimeAtCheck.value + Math.max(0, now.value - uptimeAnchorAt.value),
+);
+const hostLabel = computed(() => {
+  const os = hostOs.value.toLowerCase();
+  if (os.includes('linux')) return '服务器';
+  if (os.includes('win')) return '本机';
+  return '系统';
+});
+
+function formatDuration(ms: null | number) {
+  if (ms === null || !Number.isFinite(ms)) return '未知';
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (days > 0) return `${days}天 ${hours}小时 ${minutes}分`;
+  if (hours > 0) return `${hours}小时 ${minutes}分 ${seconds}秒`;
+  if (minutes > 0) return `${minutes}分 ${seconds}秒`;
+  return `${seconds}秒`;
+}
+
+onMounted(() => {
+  void health();
+  clockHandle = setInterval(() => {
+    now.value = Date.now();
+  }, 1000);
+});
+
+onBeforeUnmount(() => {
+  if (clockHandle) clearInterval(clockHandle);
+});
 
 function sha256Hex(input: ArrayBuffer) {
   const bytes = new Uint8Array(input);
@@ -81,6 +124,16 @@ async function health() {
   const response = await fetch('/api/v1/health');
   const body = await response.json();
   status.value = `${response.status} · ${body.status ?? body.error?.code ?? 'unknown'}`;
+  if (response.ok && typeof body.uptimeMs === 'number') {
+    uptimeAnchorAt.value = Date.now();
+    now.value = uptimeAnchorAt.value;
+    appUptimeAtCheck.value = body.uptimeMs;
+    hostUptimeAtCheck.value = typeof body.serverUptimeMs === 'number' ? body.serverUptimeMs : null;
+    hostOs.value = typeof body.os === 'string' ? body.os : '';
+  } else {
+    appUptimeAtCheck.value = null;
+    hostUptimeAtCheck.value = null;
+  }
 }
 
 async function loadVersion() {
@@ -155,7 +208,7 @@ async function execute() {
 </script>
 
 <template>
-  <Page title="太衍工作台" description="可被调用、可主动行动、可自我进化 · v0.0.0.0 · Windows / Ubuntu 平权节点">
+      <Page title="太衍工作台" description="可被调用、可主动行动、可自我进化 · v0.0.1.0 · Windows / Ubuntu 平权节点">
     <template #extra>
       <div class="flex flex-wrap gap-2">
         <button class="h-9 rounded-md border border-border bg-background-deep px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50" @click="health">检查健康</button>
@@ -244,6 +297,15 @@ async function execute() {
         </div>
       </div>
       <pre class="max-h-96 min-h-28 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background-deep p-4 font-mono text-sm/6 text-foreground">{{ logs }}</pre>
+    </div>
+
+    <div class="mt-3 flex flex-wrap justify-end gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
+      <span title="太衍进程本次启动至今">
+        太衍已运行 <span class="font-mono tabular-nums text-foreground/80">{{ formatDuration(appElapsedMs) }}</span>
+      </span>
+      <span v-if="hostElapsedMs !== null" :title="`${hostLabel}开机至今`">
+        {{ hostLabel }}已运行 <span class="font-mono tabular-nums text-foreground/80">{{ formatDuration(hostElapsedMs) }}</span>
+      </span>
     </div>
   </Page>
 </template>

@@ -1,0 +1,159 @@
+package com.zhiyong.HuJing.AetherEvolve.plugin;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginContext;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginLogger;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.Registration;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolProvider;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReport;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReporter;
+
+/**
+ * @Author 虎鲸不是鱼
+ * @Date 2026-12-26
+ */
+final class PluginContextImpl implements PluginContext {
+    private static final Logger LOG = LoggerFactory.getLogger(PluginContextImpl.class);
+    private final String pluginId;
+    private final String pluginVersion;
+    private final ExecutorService executor;
+    private final PluginLogger logger;
+    private final UsageReporter usage;
+    private final List<RegistrationImpl> registrations = new CopyOnWriteArrayList<>();
+    private volatile Map<String, Object> config;
+    private volatile boolean revoked;
+    private volatile boolean committed;
+    private volatile Consumer<ToolProvider> onLateClose;
+
+    PluginContextImpl(String pluginId, String pluginVersion, Map<String, Object> config) {
+        this.pluginId = pluginId;
+        this.pluginVersion = pluginVersion;
+        this.config = new LinkedHashMap<>(config);
+        this.executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-plugin-" + pluginId + "-", 0).factory());
+        this.logger = new PluginLogger() {
+            @Override
+            public void debug(String message) {
+                LOG.debug("plugin[{}@{}] {}", pluginId, pluginVersion, message);
+            }
+
+            @Override
+            public void info(String message) {
+                LOG.info("plugin[{}@{}] {}", pluginId, pluginVersion, message);
+            }
+
+            @Override
+            public void warn(String message) {
+                LOG.warn("plugin[{}@{}] {}", pluginId, pluginVersion, message);
+            }
+
+            @Override
+            public void error(String message) {
+                LOG.error("plugin[{}@{}] {}", pluginId, pluginVersion, message);
+            }
+        };
+        this.usage = report -> LOG.info("plugin.usage pluginId={} pluginVersion={} provider={} model={} inputTokens={} outputTokens={} unit={} estimated={}",
+                pluginId, pluginVersion, report.provider(), report.model(), report.inputTokens(), report.outputTokens(), report.unit(), report.estimated());
+    }
+
+    @Override
+    public String pluginId() {
+        return pluginId;
+    }
+
+    @Override
+    public String pluginVersion() {
+        return pluginVersion;
+    }
+
+    @Override
+    public Map<String, Object> config() {
+        return Map.copyOf(config);
+    }
+
+    @Override
+    public PluginLogger logger() {
+        return logger;
+    }
+
+    @Override
+    public UsageReporter usage() {
+        return usage;
+    }
+
+    @Override
+    public ExecutorService executor() {
+        return executor;
+    }
+
+    @Override
+    public Registration register(ToolProvider provider) {
+        if (revoked) {
+            throw new IllegalStateException("plugin context revoked");
+        }
+        if (provider == null) {
+            throw new IllegalArgumentException("provider is null");
+        }
+        if (committed) {
+            throw new IllegalStateException("late registration requires explicit host support");
+        }
+        RegistrationImpl registration = new RegistrationImpl(provider);
+        registrations.add(registration);
+        return registration;
+    }
+
+    List<ToolProvider> activeProviders() {
+        List<ToolProvider> result = new ArrayList<>();
+        for (RegistrationImpl registration : registrations) {
+            if (registration.active.get()) {
+                result.add(registration.provider);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    void commit(Consumer<ToolProvider> onLateClose) {
+        this.onLateClose = onLateClose;
+        this.committed = true;
+    }
+
+    void updateConfig(Map<String, Object> newConfig) {
+        this.config = new LinkedHashMap<>(newConfig);
+    }
+
+    void revoke() {
+        revoked = true;
+        executor.shutdownNow();
+    }
+
+    boolean isRevoked() {
+        return revoked;
+    }
+
+    private final class RegistrationImpl implements Registration {
+        private final ToolProvider provider;
+        private final AtomicBoolean active = new AtomicBoolean(true);
+
+        private RegistrationImpl(ToolProvider provider) {
+            this.provider = provider;
+        }
+
+        @Override
+        public void close() {
+            if (active.compareAndSet(true, false) && committed && onLateClose != null) {
+                onLateClose.accept(provider);
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@
 
 ## What exists today
 
-As of 2026-12-26, the repository contains a first runnable vertical slice, **`0.0.0.0`**, exercised separately on Windows 11 and Ubuntu 26.04.1 LTS Desktop. It is not a stable release and there is no downloadable production package yet; development validation is done from source.
+As of 2026-12-26, **`0.0.0.0`** is available as a Pre-release and the source has moved to **`0.0.1.0`: a microkernel with a hot-pluggable in-process Java plugin host and built-in tool fallbacks**. The project is still early and not a stable release.
 
 Available now:
 
@@ -16,12 +16,14 @@ Available now:
 - Command and script execution returns the exit code, stdout, stderr and full log locations, with timeout termination and `Idempotency-Key` replay protection.
 - A **Vben Admin 5.7.0 console** (MIT), served from the same origin, with an AetherEvolve workspace where an administrator can upload and download files, run scripts and inspect results in a browser.
 - The same backend artifact has been verified over HTTP and in a real browser on both Windows and Ubuntu nodes; file, command and path operations use the local capabilities of the current operating system.
+- **Java plugin host (`0.0.1.0`)**: a JDK-only `aether-plugin-api`, additive `ToolProvider` contributions, plugin-owned dependencies and classloader isolation. Plugins can be installed/enabled, hot-upgraded/downgraded, disabled and uninstalled without restarting the JVM. See the [plugin documentation](docs/plugins/README.md) (Chinese) and the example [Java plugin guide](docs/plugins/JAVA_PLUGIN_GUIDE.md).
+- Tool calls return normalized status/error/log references and are persisted; the core ships four fallback tools: `system-info`, `file-read`, `file-write` and `command`.
 
 Not yet done:
 
-- No stable release. `0.0.0.0` still needs automated tests, distribution work and more environment coverage.
+- No stable release. `0.0.1.0` is still undergoing release validation; the current focus is the plugin host.
 - There is no complete loop for recursive self-improvement, autonomous code changes, shadow takeover or automatic teammate propagation.
-- Hot-pluggable plugins, cluster discovery and cross-machine task graphs belong to later work. They are not available today.
+- The plugin host currently supports trusted in-process Java `ToolProvider` plugins only. Other slots (models, routing, UI, etc.), out-of-process plugins in other languages, MCP, cluster discovery and cross-machine task graphs are later work and are not available today.
 
 ## Build and run from source
 
@@ -32,7 +34,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.0.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.1.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 See the [getting started guide](docs/getting-started.md) (Chinese) for full build/run/API/test commands, the default sample account and current security limitations. Public helper scripts are available at `scripts\build.ps1` (Windows) and `scripts/build.sh` (Linux).

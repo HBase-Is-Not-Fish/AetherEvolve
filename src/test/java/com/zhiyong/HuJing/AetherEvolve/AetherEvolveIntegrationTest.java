@@ -88,11 +88,16 @@ class AetherEvolveIntegrationTest {
         assertTrue(health.body().contains("\"ok\":true"));
         assertTrue(health.body().contains("\"status\":\"UP\""));
         assertTrue(health.body().contains("\"workRoot\":\"" + jsonEscaped(WORK_ROOT.toString()) + "\""));
+        assertTrue(health.body().contains("\"startedAt\":\""));
+        assertTrue(health.body().contains("\"serverBootAt\":\""));
+        assertTrue(health.body().contains("\"uptimeMs\":"));
+        assertTrue(health.body().contains("\"serverUptimeMs\":"));
+        assertFalse(health.body().contains("\"serverUptimeMs\":null"));
 
         HttpResponse<String> version = request(HttpRequest.newBuilder(uri("/api/v1/version")).GET());
         assertEquals(200, version.statusCode());
         assertTrue(version.body().contains("\"name\":\"AetherEvolve\""));
-        assertTrue(version.body().contains("\"coreVersion\":\"0.0.0.0\""));
+        assertTrue(version.body().contains("\"coreVersion\":\"" + CoreVersion.VERSION + "\""));
     }
 
     @Test

@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "org.example.echo-tool",
+  "name": "Example Echo Tool",
+  "version": "1.0.0",
+  "apiVersion": "0.1",
+  "coreRange": ">=0.0.1 <0.1.0",
+  "entrypoints": {
+    "java": {
+      "kind": "in-process",
+      "mainClass": "org.example.echo.EchoToolPlugin"
+    }
+  },
+  "slots": [
+    "ToolProvider"
+  ],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "prefix": {
+        "type": "string",
+        "default": "echo:"
+      }
+    }
+  },
+  "license": "Apache-2.0",
+  "description": "A minimal ToolProvider example for AetherEvolve 0.0.1."
+}

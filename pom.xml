@@ -9,10 +9,10 @@
   </parent>
   <groupId>com.zhiyong.HuJing</groupId>
   <artifactId>AetherEvolve</artifactId>
-  <version>0.0.0.0</version>
+  <version>0.0.1.0</version>
   <packaging>jar</packaging>
   <name>AetherEvolve</name>
-  <description>太衍 AetherEvolve HTTP接管基座</description>
+  <description>太衍 AetherEvolve 微内核插件宿主</description>
   <properties>
     <java.version>25</java.version>
     <maven.compiler.release>25</maven.compiler.release>
@@ -29,7 +29,7 @@
     </dependency>
   </dependencies>
   <build>
-    <finalName>aether-0.0.0.0</finalName>
+    <finalName>aether-0.0.1.0</finalName>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -64,6 +64,25 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>plugin-api-sdk</id>
+            <phase>package</phase>
+            <goals>
+              <goal>jar</goal>
+            </goals>
+            <configuration>
+              <classifier>plugin-api-0.1</classifier>
+              <includes>
+                <include>com/zhiyong/HuJing/AetherEvolve/plugin/api/**</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
