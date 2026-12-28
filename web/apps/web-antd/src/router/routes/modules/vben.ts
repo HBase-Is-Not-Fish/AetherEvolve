@@ -20,8 +20,7 @@ const AETHER_EVOLVE_DOCS_URL = `${AETHER_EVOLVE_GITHUB_URL}/tree/main/docs`;
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      badgeType: 'dot',
-      icon: VBEN_LOGO_URL,
+      icon: 'lucide:library-big',
       order: 9998,
       title: $t('demos.vben.title'),
     },
@@ -29,24 +28,35 @@ const routes: RouteRecordRaw[] = [
     path: '/vben-admin',
     children: [
       {
-        name: 'AetherEvolveDocument',
-        path: '/vben-admin/aether-document',
-        component: IFrameView,
+        // 太衍的文档、代码、以及后续插件库/Agent库/skill库/官方套件库/友情链接，都作为本组 children 扩展。
+        name: 'AetherProject',
+        path: '/vben-admin/aether',
         meta: {
-          icon: 'lucide:book-open-text',
-          link: AETHER_EVOLVE_DOCS_URL,
-          title: $t('demos.vben.aether-document'),
+          icon: 'lucide:orbit',
+          title: $t('demos.aether.title'),
         },
-      },
-      {
-        name: 'AetherEvolveGithub',
-        path: '/vben-admin/aether-github',
-        component: IFrameView,
-        meta: {
-          icon: 'mdi:github',
-          link: AETHER_EVOLVE_GITHUB_URL,
-          title: $t('demos.vben.aether-github'),
-        },
+        children: [
+          {
+            name: 'AetherEvolveDocument',
+            path: '/vben-admin/aether-document',
+            component: IFrameView,
+            meta: {
+              icon: 'lucide:book-open-text',
+              link: AETHER_EVOLVE_DOCS_URL,
+              title: $t('demos.aether.document'),
+            },
+          },
+          {
+            name: 'AetherEvolveGithub',
+            path: '/vben-admin/aether-github',
+            component: IFrameView,
+            meta: {
+              icon: 'mdi:github',
+              link: AETHER_EVOLVE_GITHUB_URL,
+              title: $t('demos.aether.github'),
+            },
+          },
+        ],
       },
       {
         name: 'VbenResources',
@@ -74,6 +84,15 @@ const routes: RouteRecordRaw[] = [
               icon: 'mdi:github',
               link: VBEN_GITHUB_URL,
               title: $t('demos.vben.github'),
+            },
+          },
+          {
+            name: 'VbenAbout',
+            path: '/vben-admin/vben/about',
+            component: () => import('#/views/_core/about/index.vue'),
+            meta: {
+              icon: 'lucide:copyright',
+              title: $t('demos.vben.about'),
             },
           },
           {
@@ -131,16 +150,6 @@ const routes: RouteRecordRaw[] = [
     meta: {
       icon: 'lucide:copyright',
       title: $t('demos.vben.aether-about'),
-      order: 9999,
-    },
-  },
-  {
-    name: 'VbenAbout',
-    path: '/vben-admin/about',
-    component: () => import('#/views/_core/about/index.vue'),
-    meta: {
-      icon: 'lucide:copyright',
-      title: $t('demos.vben.about'),
       order: 9999,
     },
   },

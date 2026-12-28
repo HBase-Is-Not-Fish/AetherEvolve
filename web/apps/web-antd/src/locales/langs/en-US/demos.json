@@ -1,6 +1,11 @@
 {
   "title": "Demos",
   "antd": "Ant Design Vue",
+  "aether": {
+    "title": "AetherEvolve",
+    "document": "Docs · AetherEvolve",
+    "github": "GitHub · AetherEvolve"
+  },
   "vben": {
     "title": "Project",
     "about": "About · Vben",

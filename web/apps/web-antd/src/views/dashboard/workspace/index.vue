@@ -208,7 +208,7 @@ async function execute() {
 </script>
 
 <template>
-      <Page title="太衍工作台" description="可被调用、可主动行动、可自我进化 · v0.0.2.0 · Windows / Ubuntu 平权节点">
+      <Page title="太衍工作台" description="可被调用、可主动行动、可自我进化 · v0.0.3.0 · Windows / Ubuntu 平权节点">
     <template #extra>
       <div class="flex flex-wrap gap-2">
         <button class="h-9 rounded-md border border-border bg-background-deep px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50" @click="health">检查健康</button>

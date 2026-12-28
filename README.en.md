@@ -7,7 +7,7 @@
 
 ## What exists today
 
-As of 2026-12-26, **`0.0.0.0`** is available as a Pre-release, `0.0.1.0` adds a microkernel plugin host, and the source has moved to **`0.0.2.0`: a task DAG kernel with persisted checkpoints and restart continuation**. The project is still early and not a stable release.
+As of 2026-12-27, **`0.0.0.0`** is the original GitHub Pre-release; `0.0.1.0` added the microkernel plugin host, `0.0.2.0` added the task DAG kernel, and the source has moved to **`0.0.3.0`: versioned safe self-updates and host observability**. The project is still early and not a stable release.
 
 Available now:
 
@@ -18,11 +18,13 @@ Available now:
 - The same backend artifact has been verified over HTTP and in a real browser on both Windows and Ubuntu nodes; file, command and path operations use the local capabilities of the current operating system.
 - **Java plugin host (introduced in `0.0.1.0`)**: a JDK-only `aether-plugin-api`, additive `ToolProvider` contributions, plugin-owned dependencies and classloader isolation. Plugins can be installed/enabled, hot-upgraded/downgraded, disabled and uninstalled without restarting the JVM. See the [plugin documentation](docs/plugins/README.md) (Chinese) and the example [Java plugin guide](docs/plugins/JAVA_PLUGIN_GUIDE.md).
 - Tool calls return normalized status/error/log references and are persisted; the core ships four fallback tools: `system-info`, `file-read`, `file-write` and `command`.
-- **Task DAG kernel (`0.0.2.0`)**: nodes/dependencies/states, local parallel branches and joins, SQLite checkpoints and restart continuation, live add/remove/replace of not-yet-executed nodes; confirmed nodes are not executed again with side effects.
+- **Task DAG kernel (introduced in `0.0.2.0`)**: nodes/dependencies/states, local parallel branches and joins, SQLite checkpoints and restart continuation, live add/remove/replace of not-yet-executed nodes; confirmed nodes are not executed again with side effects.
+- **Versioned self-update (`0.0.3.0`)**: the Vben System → Updates page accepts an http(s) ZIP URL or local upload; archive/SDK/jar digests are verified, a separate JVM preflights health+version, the atomic active pointer switches and restarts, and the supervisor automatically rolls back on a failed boot. It also checks GitHub Releases, offers a dropdown of releases that actually contain a compiled ZIP, opens release pages, and never mistakes a source-only lightweight release for an installable package. Legacy `0.0.0.0` ZIP layout is accepted; plugin-library package schemas are reserved but installation is not enabled yet. See the [release package and self-update standard](docs/releases/RELEASE_STANDARD.md).
+- **Host observability (`0.0.3.0`)**: Overview → Analytics shows real CPU/memory/disk usage, disk I/O and network I/O; light mode polls every 5s and Pro mode every 1s. Model token/cost panels are placeholders reserved for later routing versions. The Vben About entry now lives under Project → Vben; Project → AetherEvolve is ready for future plugin/agent/skill/suite/link entries, and the Ant Design Vue demo is hidden.
 
 Not yet done:
 
-- No stable release. `0.0.2.0` is still in development validation; the current focus is the DAG kernel, with no model planner/ReAct or chat entry yet.
+- No stable release. `0.0.3.0` is still in development validation; the current focus is self-update and observability, with no model planner/ReAct or chat entry yet.
 - There is no complete loop for recursive self-improvement, autonomous code changes, shadow takeover or automatic teammate propagation.
 - The plugin host currently supports trusted in-process Java `ToolProvider` plugins only. Other slots (models, routing, UI, etc.), out-of-process plugins in other languages, MCP, cluster discovery and cross-machine task graphs are later work and are not available today.
 
@@ -35,7 +37,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 See the [getting started guide](docs/getting-started.md) (Chinese) for full build/run/API/test commands, the default sample account and current security limitations. Public helper scripts are available at `scripts\build.ps1` (Windows) and `scripts/build.sh` (Linux).

@@ -9,10 +9,10 @@
   </parent>
   <groupId>com.zhiyong.HuJing</groupId>
   <artifactId>AetherEvolve</artifactId>
-  <version>0.0.2.0</version>
+  <version>0.0.3.0</version>
   <packaging>jar</packaging>
   <name>AetherEvolve</name>
-  <description>太衍 AetherEvolve 任务DAG内核</description>
+  <description>太衍 AetherEvolve 版本化自更新与节点可观测</description>
   <properties>
     <java.version>25</java.version>
     <maven.compiler.release>25</maven.compiler.release>
@@ -34,7 +34,7 @@
     </dependency>
   </dependencies>
   <build>
-    <finalName>aether-0.0.2.0</finalName>
+    <finalName>aether-0.0.3.0</finalName>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -85,6 +85,24 @@
               <includes>
                 <include>com/zhiyong/HuJing/AetherEvolve/plugin/api/**</include>
               </includes>
+            </configuration>
+          </execution>
+          <execution>
+            <id>update-supervisor</id>
+            <phase>package</phase>
+            <goals>
+              <goal>jar</goal>
+            </goals>
+            <configuration>
+              <classifier>supervisor</classifier>
+              <includes>
+                <include>com/zhiyong/HuJing/AetherEvolve/boot/**</include>
+              </includes>
+              <archive>
+                <manifest>
+                  <mainClass>com.zhiyong.HuJing.AetherEvolve.boot.AetherSupervisor</mainClass>
+                </manifest>
+              </archive>
             </configuration>
           </execution>
         </executions>

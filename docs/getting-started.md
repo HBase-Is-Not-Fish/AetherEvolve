@@ -1,6 +1,6 @@
-# 从源码构建、运行与验证（0.0.2.0）
+# 从源码构建、运行与验证（0.0.3.0）
 
-本文说明太衍 AetherEvolve `0.0.2.0` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。
+本文说明太衍 AetherEvolve `0.0.3.0` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。
 
 ## 1. 环境要求
 
@@ -49,14 +49,14 @@ Linux 等价脚本为 `scripts/build.sh`：
 bash scripts/build.sh
 ```
 
-`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.2.0.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
+`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.3.0.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
 
-同一个 package 还会产出 `target/aether-0.0.2.0-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
+同一个 package 还会产出 `target/aether-0.0.3.0-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
 
 ## 3. 运行
 
 ```powershell
-java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 浏览器打开 `http://127.0.0.1:8080/`。
@@ -69,7 +69,7 @@ java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=808
 可在启动参数中设置工作根目录（上传文件、`.aether/logs/operations/` 日志都在这里）：
 
 ```powershell
-java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
+java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
 ```
 
 不传 `aether.work-root` 时默认使用进程当前工作目录。
@@ -81,7 +81,7 @@ java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=808
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /health` | 节点健康状态、workRoot、os、应用启动时刻`startedAt`与`uptimeMs`、主机启动时刻`serverBootAt`与`serverUptimeMs`（主机开机时间取不到时为null） |
-| `GET /version` | 名称、`coreVersion: 0.0.2.0`、JDK、OS |
+| `GET /version` | 名称、`coreVersion: 0.0.3.0`、JDK、OS |
 | `POST /auth/login` | JSON `{ "username": "AetherEvolve", "password": "123456" }`，返回 `accessToken`、`tokenType`、`expiresIn` |
 | `POST /auth/logout` | 注销当前内存 token |
 | `GET /auth/me`、`GET /auth/codes`、`GET /user/info` | Vben 管理台使用的当前管理员信息 |
@@ -102,6 +102,12 @@ java -jar target/aether-0.0.2.0.jar --server.address=127.0.0.1 --server.port=808
 | `POST /tasks/{taskId}/start` | 启动一个 `autoStart:false` 创建的 created 任务 |
 | `POST /tasks/{taskId}/plan/revise` | 运行中/创建后改图：JSON `{reason,add:[NodeSpec...],remove:[nodeId...],replace:[NodeSpec...]}`，只允许 pending/ready 节点 |
 | `GET /tasks/{taskId}/events` | 任务事件：task.created、node.started/succeeded/failed、plan.revised、task.succeeded/failed 等 |
+| `GET /observability/overview?mode=light\|pro` | 节点可观测：CPU/内存/磁盘占用、磁盘IO/网络IO速率；Token账本字段已预留给后续模型/路由版本。light建议5秒，pro建议1秒 |
+| `GET /updates` | 更新中心状态：当前/活动/上一版本、已暂存候选、上次失败、历史与格式能力 |
+| `POST /updates/upload` | multipart：`file`（.zip）、可选`sha256`、`activate=true|false`；校验→独立JVM预验→暂存/激活 |
+| `POST /updates/download` | JSON `{url,sha256?,activate?}`；从GitHub/CDN下载.zip后走同一校验/预验流程 |
+| `POST /updates/activate` | JSON `{version,sha256?,autoRestart?}`；激活已暂存候选（可升级/降级/重装） |
+| `POST /updates/rollback` | 预验并切回上一版本，随后由supervisor重启 |
 
 文件路径可以是相对工作根目录的路径，也可以是绝对路径。上传长度或 SHA-256 不符分别返回 `422` 和 `SIZE_MISMATCH` / `CHECKSUM_MISMATCH`；上传临时文件失败不会破坏旧文件。
 
@@ -109,14 +115,14 @@ Vben工作台右下角显示两段实时运行时长：**太衍已运行**（本
 
 `/exec` 在 Windows 使用 `powershell.exe -NoProfile -NonInteractive -Command`，在 Linux 使用 `/bin/sh -lc`。stdout/stderr 完整写入工作根目录下 `.aether/logs/operations/<operationId>.stdout.log` / `.stderr.log`，响应只带64KiB预览（超出时头尾各半并标注截断）。超时会强制结束进程及可枚举子孙进程。相同 `Idempotency-Key` 相同请求重放返回原结果，不重复执行；同键不同请求返回 `409 IDEMPOTENCY_CONFLICT`。
 
-### Java 插件与内置工具（0.0.1.0引入，0.0.2.0保留）
+### Java 插件与内置工具（0.0.1.0引入，0.0.3.0保留）
 
 - 本版只支持受信任的 **Java 进程内 `ToolProvider`**（additive/共存追加）。插件包放 `<workRoot>/plugins/<id>/<version>/`，内含 `taiyan-plugin.json` 和 `lib/*.jar`；放进去后调用 `/plugins/refresh`，再显式 `/enable`。不重启 JVM 可热升级/降级/停用/卸载。
 - 无插件时核心照常；内置工具固定提供 `system-info`、`file-read`、`file-write`、`command`，`owner=core`、不可被插件卸载或同名覆盖。
 - 启用版本+配置持久化在 `<workRoot>/.aether/plugins/state.json`，工具调用记录在 `<workRoot>/.aether/tool-calls/`。插件崩溃/启动失败/清单不合法不会拖垮核心；插件同库不同版本由各自 classloader 隔离。
 - 插件是受信任代码，不是沙箱；本版不提供进程外/跨语言插件、UI插件、MCP、模型/路由等其他槽位。完整清单、API、示例与操作步骤见[插件文档](plugins/README.md)和[Java 插件指南](plugins/JAVA_PLUGIN_GUIDE.md)。
 
-### 任务 DAG 内核（0.0.2.0）
+### 任务 DAG 内核（0.0.3.0）
 
 - 节点 `kind` 目前支持 `tool`（调用工具表里的真实工具：`toolName`、`arguments`、可选 `timeoutMs`）与 `delay`（只读的可控等待：`durationMs`），每个节点有稳定 `id`、可选 `title`、`dependsOn[]`。提交时校验DAG无环、依赖存在、id合法。
 - 任务状态：`created → running → succeeded | failed | blocked`；节点状态：`pending`（依赖满足时对外显示`ready`）→`running`→`succeeded|failed|canceled|unknown`。每次实际执行产生不可变 Attempt 记录。
@@ -141,6 +147,16 @@ $task = Invoke-RestMethod "$base/api/v1/tasks" -Method Post -Headers $headers -C
 Invoke-RestMethod "$base/api/v1/tasks/$($task.taskId)" -Headers $headers
 ```
 
+### 版本化自更新与节点可观测（0.0.3.0）
+
+- **Vben 菜单**：概览→分析页/工作台；系统→更新中心；项目→太衍（文档-太衍、Github-太衍）、Vben（文档-Vben、Github-Vben、**关于-Vben**、主题预览等）；关于-太衍(AetherEvolve)。演示→Ant Design Vue 已从菜单隐藏（`hideInMenu`）；旧 `views/dashboard/analytics` 模板数据已替换为真实服务器可观测页。
+- **分析页**：默认轻量模式每5秒（可切Pro 1秒）请求`/api/v1/observability/overview`；CPU/内存/磁盘占用、磁盘读/写速率、网络接收/发送速率来自真实主机采样；Windows用系统性能计数器、Linux读`/proc/diskstats`与`/proc/net/dev`。首次采样或系统权限不可用时I/O速率显示`--`，不伪造。模型路由后的Token用量/占比/调用次数/估算成本面板已预埋，本版显示“后续接入”，不会假装已有模型账本。
+- **更新中心**（`系统→更新中心`）：除手工输入 `.zip` 的 http(s) URL / 本地上传外，还提供 **GitHub Release 自动发现**：“检测最新版”会读取官方 Releases，列出自带编译zip的版本供下拉选择（选中自动填入URL/可用SHA-256并可下载安装）；仅更新说明+源码的轻量Release单独列出为可跳转链接，不冒充可安装编译包。可用“打开 Releases 页面”兜底，GitHub API不可达/额度用尽时仍可手工URL或CDN。可选填Release `SHA256SUMS`中的整体期望SHA-256。默认通过预验后自动切换并重启；也可取消“立即切换”只暂存，再在已暂存列表激活。
+- **更新包规范**：完整规则见[发布包与自更新规范](releases/RELEASE_STANDARD.md)。新包顶层 `aether-evolve-X.Y.Z.A/`，推荐含 `aether-release.json`（schemaVersion1）及`lib/aether-X.Y.Z.A.jar`；旧v0.0.0.0/v0.0.1/v0.0.2 zip布局作为legacy core兼容，可被识别/预验。插件库包`kind:"plugin"|"plugin-library"`规范已预埋，0.0.3.0只校验并以501明确提示尚未启用。
+- **更新过程**：整体SHA/清单/路径/大小验证 → 独立JVM临时端口/临时workRoot预验health+version → 预验通过才原子写`<updateRoot>/state.properties`（`active`/`previous`）→ supervisor收到退出码75后拉起新版本。新版本启动失败/超时/健康版本不符，supervisor自动切回`previous`并拉起旧版，已在0.0.3.0端到端验证（升级、重启、手动回退、URL升级、显式降级、启动失败自动回滚）。没有supervisor直接`java -jar`时只写指针并提示需手工重启。
+- **路径/限额**：默认更新根`<workRoot>/.aether/updates`，可用`--aether.update.root=...`配置；zip≤180MiB，jar≤160MiB，只支持`.zip`自更新（`.tar.gz`仍为人工便携包）。URL仅允许http/https、拒绝userinfo、超时/非2xx/截断/清单或jar SHA不符都不切换活动版本。
+- **启动器**：新版发行包`bin/aether-evolve*`改为启动`lib/aether-0.0.3.0-supervisor.jar`（附在fat jar旁边的独立tiny jar，不替代fat jar）；supervisor进程只做版本指针、启动子JVM、health/version确认与自动回退，不处理业务请求。生产系统服务应指向启动脚本/该supervisor，才能获得自动重启/回退；直接`java -jar aether-0.0.3.0.jar`仍可运行核心，但无自动重启。
+
 ## 5. 验证
 
 ### 自动测试
@@ -149,14 +165,14 @@ Invoke-RestMethod "$base/api/v1/tasks/$($task.taskId)" -Headers $headers
 mvn -B -o test
 ```
 
-`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录以及同库不同版本类加载隔离；0.0.2新增DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的第三方 ToolProvider 示例。
+预期 **27 tests, 0 failures/errors**。`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录以及同库不同版本类加载隔离；DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离；0.0.3新增更新包清单/legacy布局/坏哈希/路径穿越/插件预埋检查，更新状态能力声明、真实可观测指标/刷新档位/Token占位与GitHub Release发现（编译包/仅源码/缓存/错误）。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的第三方 ToolProvider 示例。
 
 ### 打包产物 HTTP 冒烟
 
-先打包好 `target/aether-0.0.2.0.jar`，然后：
+先打包好 `target/aether-0.0.3.0.jar`，然后：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.2.0\http-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.3.0\http-smoke.ps1
 ```
 
 脚本会自己启动该 jar（随机本地端口、临时工作根目录），执行 HTTP 检查并在结束时停止进程、清理临时文件。退出码0表示全部通过。
@@ -164,7 +180,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.2.0\http-smok
 DAG 专项冒烟（菱形并行、运行中改图、杀JVM重启续跑且已确认副作用不重复）：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.2.0\dag-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.3.0\dag-smoke.ps1
+```
+
+自更新端到端冒烟（Python3.9+；真实supervisor、legacy兼容、坏包拒绝、升级/回退/URL/降级/启动失败自动回滚）：
+
+```powershell
+python -X utf8 tests\v0.0.3.0\update-smoke.py
 ```
 
 ### Vben 浏览器烟测
@@ -173,10 +195,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.2.0\dag-smoke
 
 ```powershell
 pnpm --dir web exec playwright install chromium
-node tests\v0.0.2.0\ui-smoke.cjs http://127.0.0.1:8080
+node tests\v0.0.3.0\ui-smoke.cjs http://127.0.0.1:8080
 ```
 
-如果使用本机 Chrome，可设置环境变量 `AETHER_BROWSER_PATH` 指向 `chrome.exe`。脚本会用真实 Chromium 登录、检查健康、上传文件、执行默认脚本、下载并比较内容，最后退出0。可选第三参数为整页截图输出路径。
+如果使用本机 Chrome，可设置环境变量 `AETHER_BROWSER_PATH` 指向 `chrome.exe`。脚本会用真实 Chromium 登录、验证新版菜单层级/演示项隐藏、About完整依赖、真实可观测面板、更新中心控件、健康、上传文件、执行默认脚本、下载并比较内容，最后退出0。可选第三参数为整页截图输出路径。
 
 ### 手工 cURL / PowerShell
 
@@ -189,7 +211,7 @@ Invoke-RestMethod "$base/api/v1/version" -Headers $headers
 
 ## 6. 当前边界与安全限制
 
-- 这是 **0.0.2.0 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。
+- 这是 **0.0.3.0 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。
 - `/files` 可读写该进程有权限的任意路径；`/exec` 可执行任意命令/脚本，这是“接管服务器”的能力本身。**只能绑定 `127.0.0.1` 或可信内网**，绝不要把默认示例账号直接暴露到公网；默认密码仅用于开源样板演示，接入真实环境前必须替换。
 - 日志按设计保存完整命令、输出与文件操作信息，可能含敏感内容，应限制工作目录和日志访问权限。
 - 尚未实现模型驱动规划/ReAct、递归式自进化、自主改代码、集群或 MCP 等后续能力；插件宿主只支持 Java 进程内 `ToolProvider`，模型/路由/UI等其余槽位和跨语言插件不在本版。DAG检查点是尽力保存的恢复辅助，不代表外部世界状态绝对一致。

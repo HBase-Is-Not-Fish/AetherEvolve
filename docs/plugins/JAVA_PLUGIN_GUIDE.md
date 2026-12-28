@@ -1,6 +1,6 @@
-# Java 进程内插件开发与使用（0.0.2.0）
+# Java 进程内插件开发与使用（0.0.3.0）
 
-> 适用核心：`0.0.2.0` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
+> 适用核心：`0.0.3.0` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
 > 本版只实现受信任的 **Java 进程内 `ToolProvider`** 插件。完整公共契约见 [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md)；字段未来兼容按 `apiVersion` 管理。
 
 ## 1. 本版能做什么
@@ -51,7 +51,7 @@
 
 ## 3. Java API（`com.zhiyong.HuJing.AetherEvolve.plugin.api`）
 
-编译插件只需 `target/aether-0.0.2.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
+编译插件只需 `target/aether-0.0.3.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
 
 | 类型 | 作用 |
 |---|---|

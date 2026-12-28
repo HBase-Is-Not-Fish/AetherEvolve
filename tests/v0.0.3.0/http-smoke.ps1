@@ -1,0 +1,270 @@
+[CmdletBinding()]
+param(
+    [string]$JarPath = '',
+    [string]$Java = '',
+    [string]$PluginPackage = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+if ([string]::IsNullOrWhiteSpace($JarPath)) {
+    $JarPath = Join-Path $repoRoot 'target\aether-0.0.3.0.jar'
+}
+if (-not (Test-Path -LiteralPath $JarPath -PathType Leaf)) {
+    throw "Jar not found: $JarPath. Build first (see docs/getting-started.md)."
+}
+if ([string]::IsNullOrWhiteSpace($Java)) {
+    if ($env:JAVA_HOME) {
+        $Java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+    } else {
+        $Java = (Get-Command java -ErrorAction Stop).Source
+    }
+}
+if (-not (Test-Path -LiteralPath $Java -PathType Leaf)) {
+    throw "Java executable not found: $Java"
+}
+if ([string]::IsNullOrWhiteSpace($PluginPackage)) {
+    $PluginPackage = Join-Path $repoRoot 'examples\plugins\echo-tool\build\org.example.echo-tool\1.0.0'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $PluginPackage 'taiyan-plugin.json') -PathType Leaf)) {
+    throw "Example plugin package not found: $PluginPackage. Build it with examples\plugins\echo-tool\build.ps1 first."
+}
+
+$suffix = [guid]::NewGuid().ToString('N')
+$tempRoot = [IO.Path]::GetTempPath()
+$workRoot = Join-Path $tempRoot ("aether-http-smoke-$suffix")
+$clientDir = Join-Path $tempRoot ("aether-http-smoke-client-$suffix")
+New-Item -ItemType Directory -Path $workRoot, $clientDir -Force | Out-Null
+$serverOut = Join-Path $clientDir 'server.out.log'
+$serverErr = Join-Path $clientDir 'server.err.log'
+
+$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+$listener.Stop()
+$base = "http://127.0.0.1:$port"
+
+$script:passed = 0
+$script:failed = 0
+function Check([string]$name, [scriptblock]$body) {
+    try {
+        & $body
+        $script:passed++
+        Write-Host "[PASS] $name" -ForegroundColor Green
+    } catch {
+        $script:failed++
+        Write-Host "[FAIL] $name - $($_.Exception.Message)" -ForegroundColor Red
+    }
+}
+function Assert-True([bool]$condition, [string]$message) {
+    if (-not $condition) { throw $message }
+}
+function Status-Of([scriptblock]$request) {
+    try { & $request | Out-Null; return 200 }
+    catch {
+        if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+        throw
+    }
+}
+
+$server = $null
+try {
+    $argLine = "-jar `"$JarPath`" --server.address=127.0.0.1 --server.port=$port --aether.work-root=`"$workRoot`""
+    $server = Start-Process -FilePath $Java -ArgumentList $argLine -WorkingDirectory $clientDir -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr -WindowStyle Hidden -PassThru
+    $health = $null
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ($server.HasExited) { break }
+        try {
+            $health = Invoke-RestMethod -Uri "$base/api/v1/health" -TimeoutSec 2
+            if ($health.ok -eq $true) { break }
+        } catch { }
+    }
+    if ($null -eq $health -or $health.ok -ne $true) {
+        throw "server did not become healthy at $base"
+    }
+
+    Check 'health: public, UP, isolated work root' {
+        Assert-True ($health.status -eq 'UP') 'status is not UP'
+        $reported = [IO.Path]::GetFullPath([string]$health.workRoot).TrimEnd('\', '/')
+        $expected = [IO.Path]::GetFullPath($workRoot).TrimEnd('\', '/')
+        Assert-True ($reported -eq $expected) "workRoot mismatch: $reported"
+    }
+    Check 'version: coreVersion is 0.0.3.0' {
+        $version = Invoke-RestMethod -Uri "$base/api/v1/version" -TimeoutSec 5
+        Assert-True ($version.ok -eq $true -and $version.coreVersion -eq '0.0.3.0') 'unexpected version response'
+    }
+    Check 'static Vben page is bundled with the jar' {
+        $index = Invoke-WebRequest -Uri "$base/" -UseBasicParsing -TimeoutSec 5
+        Assert-True ($index.StatusCode -eq 200 -and $index.Content -match 'AetherEvolve') 'root page missing AetherEvolve branding'
+    }
+    Check 'protected endpoint rejects missing token with 401' {
+        $status = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/files?path=none.txt" -UseBasicParsing -TimeoutSec 5 }
+        Assert-True ($status -eq 401) "expected 401, got $status"
+        $pluginStatus = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/plugins" -UseBasicParsing -TimeoutSec 5 }
+        $toolStatus = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/tools" -UseBasicParsing -TimeoutSec 5 }
+        Assert-True ($pluginStatus -eq 401 -and $toolStatus -eq 401) 'plugin/tool APIs must require bearer token'
+    }
+
+    $loginBody = '{"username":"AetherEvolve","password":"123456"}'
+    Check 'wrong password is rejected with 401' {
+        $status = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/auth/login" -Method Post -ContentType 'application/json' -Body '{"username":"AetherEvolve","password":"wrong"}' -UseBasicParsing -TimeoutSec 5 }
+        Assert-True ($status -eq 401) "expected 401, got $status"
+    }
+
+    $login = Invoke-RestMethod -Uri "$base/api/v1/auth/login" -Method Post -ContentType 'application/json' -Body $loginBody -TimeoutSec 5
+    $auth = @{ Authorization = "Bearer $($login.accessToken)" }
+
+    Check 'login returns a bearer token for the default sample admin' {
+        Assert-True ($login.ok -eq $true -and $login.tokenType -eq 'Bearer' -and $login.accessToken.Length -ge 32) 'missing token fields'
+        $me = Invoke-RestMethod -Uri "$base/api/v1/user/info" -Headers $auth -TimeoutSec 5
+        Assert-True ($me.username -eq 'AetherEvolve') 'user/info mismatch'
+    }
+
+    $payload = Join-Path $clientDir 'payload.txt'
+    [IO.File]::WriteAllText($payload, "aether smoke 太衍`n", (New-Object System.Text.UTF8Encoding($false)))
+    $sha = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
+    $size = (Get-Item -LiteralPath $payload).Length
+
+    Check 'upload valid file with size and SHA-256 headers' {
+        $h = $auth.Clone()
+        $h['X-Aether-SHA256'] = $sha
+        $h['X-Aether-Size'] = [string]$size
+        $h['Idempotency-Key'] = 'public-smoke-upload'
+        $r = Invoke-WebRequest -Uri "$base/api/v1/files?path=smoke/payload.txt" -Method Put -Headers $h -InFile $payload -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 10
+        $upload = $r.Content | ConvertFrom-Json
+        Assert-True ($upload.ok -eq $true -and $upload.bytes -eq $size -and $upload.sha256 -eq $sha) 'upload response mismatch'
+    }
+    Check 'upload with wrong hash returns 422 and preserves stored file' {
+        $h = $auth.Clone()
+        $h['X-Aether-SHA256'] = '0' * 64
+        $h['X-Aether-Size'] = [string]$size
+        $h['Idempotency-Key'] = 'public-smoke-upload-bad'
+        $status = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/files?path=smoke/payload.txt" -Method Put -Headers $h -InFile $payload -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 10 }
+        Assert-True ($status -eq 422) "expected 422, got $status"
+        $stored = Join-Path $workRoot 'smoke\payload.txt'
+        Assert-True ((Test-Path -LiteralPath $stored) -and ((Get-FileHash -LiteralPath $stored -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha)) 'old file was damaged'
+    }
+    Check 'download returns identical content and SHA-256 header' {
+        $downloaded = Join-Path $clientDir 'downloaded.txt'
+        $r = Invoke-WebRequest -Uri "$base/api/v1/files?path=smoke/payload.txt" -Headers $auth -UseBasicParsing -OutFile $downloaded -PassThru -TimeoutSec 10
+        Assert-True ($r.StatusCode -eq 200) 'download status'
+        Assert-True ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) 'downloaded hash mismatch'
+    }
+
+    $scriptText = if ($env:OS -eq 'Windows_NT') {
+        "Write-Output 'hello-smoke'; [Console]::Error.WriteLine('err-smoke'); cmd /c exit 7; exit `$LASTEXITCODE"
+    } else {
+        "echo hello-smoke; echo err-smoke >&2; exit 7"
+    }
+    $execJson = @{ script = $scriptText; workdir = '.'; timeoutMs = 5000 } | ConvertTo-Json -Compress
+    $eh = $auth.Clone()
+    $eh['Idempotency-Key'] = 'public-smoke-exec'
+
+    Check 'exec returns real stdout, stderr, exit code and log files' {
+        $r = Invoke-WebRequest -Uri "$base/api/v1/exec" -Method Post -Headers $eh -ContentType 'application/json' -Body $execJson -UseBasicParsing -TimeoutSec 15
+        $firstContent = $r.Content
+        $exec = $firstContent | ConvertFrom-Json
+        Assert-True ($exec.ok -eq $true -and $exec.status -eq 'completed' -and $exec.exitCode -eq 7 -and $exec.timedOut -eq $false) 'exec status mismatch'
+        Assert-True ($exec.stdout -match 'hello-smoke' -and $exec.stderr -match 'err-smoke') 'exec streams mismatch'
+        $stdoutFile = Join-Path $workRoot ($exec.stdoutLog -replace '/', '\')
+        Assert-True (Test-Path -LiteralPath $stdoutFile) 'stdout log missing'
+        Assert-True ((Get-Content -LiteralPath $stdoutFile -Raw) -match 'hello-smoke') 'stdout log content mismatch'
+
+        $r2 = Invoke-WebRequest -Uri "$base/api/v1/exec" -Method Post -Headers $eh -ContentType 'application/json' -Body $execJson -UseBasicParsing -TimeoutSec 15
+        Assert-True ($r2.Content -eq $firstContent) 'idempotent replay response differs'
+        $different = @{ script = $scriptText + ' '; workdir = '.'; timeoutMs = 5000 } | ConvertTo-Json -Compress
+        $status = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/exec" -Method Post -Headers $eh -ContentType 'application/json' -Body $different -UseBasicParsing -TimeoutSec 15 }
+        Assert-True ($status -eq 409) "expected 409 for idempotency conflict, got $status"
+    }
+
+    $sleepScript = if ($env:OS -eq 'Windows_NT') { "Start-Sleep -Seconds 3; Write-Output 'should-not-finish'" } else { "sleep 3; echo should-not-finish" }
+    $th = $auth.Clone()
+    $th['Idempotency-Key'] = 'public-smoke-timeout'
+    Check 'exec timeout kills the process and returns no fake completion' {
+        $body = @{ script = $sleepScript; workdir = '.'; timeoutMs = 500 } | ConvertTo-Json -Compress
+        $r = Invoke-WebRequest -Uri "$base/api/v1/exec" -Method Post -Headers $th -ContentType 'application/json' -Body $body -UseBasicParsing -TimeoutSec 15
+        $timed = $r.Content | ConvertFrom-Json
+        Assert-True ($timed.status -eq 'timed_out' -and $timed.timedOut -eq $true -and $timed.killed -eq $true) 'timeout flags mismatch'
+        Assert-True ($timed.exitCode -eq $null -and $timed.stdout -notmatch 'should-not-finish') 'timeout returned completed output'
+    }
+
+    Check 'builtin tools are present without any external plugin active' {
+        $tools = Invoke-RestMethod -Uri "$base/api/v1/tools" -Headers $auth -TimeoutSec 5
+        $names = @($tools.tools | ForEach-Object name)
+        foreach ($required in @('system-info','file-read','file-write','command')) {
+            Assert-True ($names -contains $required) "missing builtin tool $required"
+        }
+        $infoBody = '{"arguments":{}}'
+        $info = Invoke-RestMethod -Uri "$base/api/v1/tools/system-info/invoke" -Method Post -Headers $auth -ContentType 'application/json' -Body $infoBody -TimeoutSec 5
+        Assert-True ($info.status -eq 'succeeded' -and $info.owner -eq 'core' -and $info.output.os.Length -gt 0) 'system-info failed'
+    }
+
+    $pluginId = 'org.example.echo-tool'
+    $pluginVersion = '1.0.0'
+    $pluginTarget = Join-Path $workRoot "plugins\$pluginId\$pluginVersion"
+    New-Item -ItemType Directory -Path $pluginTarget -Force | Out-Null
+    Copy-Item -Path (Join-Path $PluginPackage '*') -Destination $pluginTarget -Recurse -Force
+    Check 'refresh validates a copied plugin but does not enable it' {
+        $scan = Invoke-RestMethod -Uri "$base/api/v1/plugins/refresh" -Method Post -Headers $auth -TimeoutSec 5
+        $plugin = @($scan.plugins | Where-Object id -eq $pluginId)[0]
+        Assert-True ($null -ne $plugin -and $plugin.activeVersion -eq $null -and $plugin.versions[0].state -eq 'validated') 'plugin state mismatch after refresh'
+        $tools = Invoke-RestMethod -Uri "$base/api/v1/tools" -Headers $auth -TimeoutSec 5
+        Assert-True (@($tools.tools | Where-Object name -eq 'example.echo').Count -eq 0) 'plugin tool appeared before enable'
+    }
+    Check 'enable registers plugin tool and invoke returns real plugin output' {
+        $body = @{ config = @{ prefix = '[smoke] ' } } | ConvertTo-Json -Compress
+        $enabled = Invoke-RestMethod -Uri "$base/api/v1/plugins/$pluginId/versions/$pluginVersion/enable" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 10
+        $plugin = @($enabled.plugins | Where-Object id -eq $pluginId)[0]
+        Assert-True ($plugin.activeVersion -eq $pluginVersion) 'plugin not active'
+        $tools = Invoke-RestMethod -Uri "$base/api/v1/tools" -Headers $auth -TimeoutSec 5
+        Assert-True (@($tools.tools | Where-Object { $_.name -eq 'example.echo' -and $_.owner -eq $pluginId }).Count -eq 1) 'plugin tool missing'
+        $invoke = @{ arguments = @{ message = 'hello' } } | ConvertTo-Json -Compress
+        $call = Invoke-RestMethod -Uri "$base/api/v1/tools/example.echo/invoke" -Method Post -Headers $auth -ContentType 'application/json' -Body $invoke -TimeoutSec 10
+        Assert-True ($call.status -eq 'succeeded' -and $call.output.message -eq '[smoke] hello' -and $call.output.pluginVersion -eq $pluginVersion) 'plugin invoke output mismatch'
+        $stored = Invoke-RestMethod -Uri "$base/api/v1/tool-calls/$($call.toolCallId)" -Headers $auth -TimeoutSec 5
+        Assert-True ($stored.status -eq 'succeeded' -and $stored.owner -eq $pluginId) 'tool call record mismatch'
+    }
+    Check 'same-version hot config changes next invocation without restart' {
+        $body = @{ config = @{ prefix = '[hot] ' } } | ConvertTo-Json -Compress
+        Invoke-RestMethod -Uri "$base/api/v1/plugins/$pluginId/versions/$pluginVersion/enable" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 10 | Out-Null
+        $invoke = @{ arguments = @{ message = 'again' } } | ConvertTo-Json -Compress
+        $call = Invoke-RestMethod -Uri "$base/api/v1/tools/example.echo/invoke" -Method Post -Headers $auth -ContentType 'application/json' -Body $invoke -TimeoutSec 10
+        Assert-True ($call.output.message -eq '[hot] again') 'hot config not reflected'
+        Assert-True ($server.HasExited -eq $false) 'server process exited during hot config'
+    }
+    Check 'disable removes tool and uninstall deletes only that version' {
+        Invoke-RestMethod -Uri "$base/api/v1/plugins/$pluginId/disable" -Method Post -Headers $auth -TimeoutSec 10 | Out-Null
+        $tools = Invoke-RestMethod -Uri "$base/api/v1/tools" -Headers $auth -TimeoutSec 5
+        Assert-True (@($tools.tools | Where-Object name -eq 'example.echo').Count -eq 0) 'disabled plugin tool still listed'
+        $invoke = '{"arguments":{"message":"no"}}'
+        $status = Status-Of { Invoke-WebRequest -Uri "$base/api/v1/tools/example.echo/invoke" -Method Post -Headers $auth -ContentType 'application/json' -Body $invoke -UseBasicParsing -TimeoutSec 5 }
+        Assert-True ($status -eq 404) "expected 404 after disable, got $status"
+        $removed = Invoke-RestMethod -Uri "$base/api/v1/plugins/$pluginId/versions/$pluginVersion" -Method Delete -Headers $auth -TimeoutSec 10
+        Assert-True (-not (Test-Path -LiteralPath $pluginTarget)) 'plugin directory still exists after uninstall'
+        Assert-True (@($removed.tombstones | Where-Object { $_.pluginId -eq $pluginId -and $_.version -eq $pluginVersion }).Count -eq 1) 'tombstone missing'
+    }
+}
+catch {
+    $script:failed++
+    Write-Host "[FAIL] harness setup - $($_.Exception.Message)" -ForegroundColor Red
+}
+finally {
+    if ($null -ne $server -and -not $server.HasExited) {
+        Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+        try { $server.WaitForExit(3000) | Out-Null } catch { }
+    }
+    if ($script:failed -gt 0) {
+        Write-Host "--- server stdout tail ---"
+        if (Test-Path -LiteralPath $serverOut) { Get-Content -LiteralPath $serverOut -Tail 20 }
+        Write-Host "--- server stderr tail ---"
+        if (Test-Path -LiteralPath $serverErr) { Get-Content -LiteralPath $serverErr -Tail 20 }
+    }
+    if ($null -ne $server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+    Remove-Item -LiteralPath $workRoot, $clientDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "HTTP smoke summary: PASS=$($script:passed) FAIL=$($script:failed)"
+if ($script:failed -gt 0) { exit 1 }
+exit 0

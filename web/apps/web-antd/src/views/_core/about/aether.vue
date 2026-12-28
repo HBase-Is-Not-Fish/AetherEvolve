@@ -11,6 +11,7 @@ const mavenDependencies = [
   { artifact: 'spring-boot-starter-web', group: 'org.springframework.boot', note: 'Spring MVC、嵌入式 Tomcat、JSON', scope: 'compile', version: '4.2.1' },
   { artifact: 'spring-boot-starter-test', group: 'org.springframework.boot', note: 'JUnit、Spring Test', scope: 'test', version: '4.2.1' },
   { artifact: 'spring-boot-starter-parent', group: 'org.springframework.boot', note: 'Spring Boot 依赖与插件版本管理', scope: 'parent', version: '4.2.1' },
+  { artifact: 'sqlite-jdbc', group: 'org.xerial', note: 'SQLite WAL：DAG检查点与更新状态本地存储', scope: 'compile', version: '3.46.1.3' },
 ];
 
 const resolvedDependencies = [
@@ -19,6 +20,7 @@ const resolvedDependencies = [
   { name: 'Spring Web MVC', version: '7.1.1' },
   { name: 'Apache Tomcat Embed Core', version: '11.0.30' },
   { name: 'Jackson Databind', version: '3.1.9' },
+  { name: 'SQLite JDBC', version: '3.46.1.3' },
   { name: 'Vben Admin', version: '5.7.0' },
 ];
 
@@ -33,7 +35,7 @@ const buildPlugins = [
   <Page title="关于-太衍(AetherEvolve)">
     <template #description>
       <p class="mt-3 text-sm/6 text-foreground">
-                平权智能体节点 · HTTP 接管与插件宿主 · 步步生长。
+                平权智能体节点 · 任务DAG · 版本化自更新 · 节点可观测 · 步步生长。
       </p>
     </template>
 
@@ -46,7 +48,7 @@ const buildPlugins = [
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">当前核心版本</dt>
-              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.2.0</code>（任务DAG内核，早期开发验证中）</dd>
+              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.3.0</code>（版本化自更新与节点可观测，早期开发验证中）</dd>
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">作者</dt>
