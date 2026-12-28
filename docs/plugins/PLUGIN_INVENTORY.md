@@ -1,6 +1,6 @@
 # 太衍插件清单（Plugin Inventory）
 
-> 状态：v0.5 现行 ｜ 2026-12-28（0.0.1.0落地Java进程内ToolProvider；0.0.4.0落地Java进程内ModelProvider与内置OpenAI兼容连接器；0.0.5.0落地PricingPolicy槽位、参考插件与内置价目表；插件体系命名：总库**若冲**、单个**妙器**、官方集群套件**同尘**）
+> 状态：v0.6 现行 ｜ 2026-12-28（0.0.1.0落地Java进程内ToolProvider；0.0.4.0落地Java进程内ModelProvider与内置OpenAI兼容连接器；0.0.5.0落地PricingPolicy槽位、参考插件与内置价目表；0.0.5.1落地O0执行观测事件/只读API，插件API不变；插件体系命名：总库**若冲**、单个**妙器**、官方集群套件**同尘**）
 > 规范：[统一接口标准](PLUGIN_STANDARD.md)；市场：[插件市场规范](PLUGIN_MARKETPLACE.md)
 
 ## 一、先看边界：什么留在内核，什么交给插件

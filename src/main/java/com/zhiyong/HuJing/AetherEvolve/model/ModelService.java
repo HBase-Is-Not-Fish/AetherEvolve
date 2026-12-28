@@ -19,6 +19,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.zhiyong.HuJing.AetherEvolve.ApiException;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventDraft;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventPublisher;
 import com.zhiyong.HuJing.AetherEvolve.ledger.TokenLedgerStore;
 import com.zhiyong.HuJing.AetherEvolve.ledger.TokenUsageRecord;
 import com.zhiyong.HuJing.AetherEvolve.plugin.CancellationTokenImpl;
@@ -47,16 +49,19 @@ public class ModelService {
     private final ModelCallStore store;
     private final TokenLedgerStore ledger;
     private final PricingService pricing;
+    private final ExecutionEventPublisher executionEvents;
     private final ObjectMapper mapper;
     private final Map<String, CancellationTokenImpl> activeCalls = new ConcurrentHashMap<>();
 
     public ModelService(ModelCatalogService catalog, ModelProviderRegistry pluginProviders, ModelCallStore store,
-                        TokenLedgerStore ledger, PricingService pricing, ObjectMapper mapper) {
+                        TokenLedgerStore ledger, PricingService pricing, ExecutionEventPublisher executionEvents,
+                        ObjectMapper mapper) {
         this.catalog = catalog;
         this.pluginProviders = pluginProviders;
         this.store = store;
         this.ledger = ledger;
         this.pricing = pricing;
+        this.executionEvents = executionEvents;
         this.mapper = mapper;
     }
 
@@ -93,7 +98,7 @@ public class ModelService {
                 "Model source config is intentionally plaintext for debugging; apiKey is returned/stored as plaintext.",
                 "Basalt Local default sample base URL is the founder's LAN address; a localhost fallback is tried during discovery.",
                 "Third-party SK sources use type=openai-compatible; vendor-specific protocols can register a ModelProvider via plugin API.",
-                "0.0.5.0 persists per-call usage to the core SQLite token ledger; analytics are available at /api/v1/observability/tokens.",
+                "0.0.5.x persists per-call usage to the core SQLite token ledger; analytics are available at /api/v1/observability/tokens.",
                 "This is the model access foundation; there is no operator chat workbench yet."));
         return result;
     }
@@ -178,12 +183,15 @@ public class ModelService {
             log.warn("model.call.record.failed callId={} reason={}", callId, exception.toString());
         }
         Resolved resolved = null;
+        ExecutionEventPublisher.Published modelStartEvent = null;
         try {
             resolved = resolve(explicitProvider, requestedModel);
             record.put("providerId", resolved.providerId());
             record.put("providerSource", resolved.providerSource());
             log.info("model.chat.request callId={} provider={} source={} model={} stream={} request={}",
                     callId, resolved.providerId(), resolved.providerSource(), requestedModel, stream, mapper.writeValueAsString(requestForLog));
+            modelStartEvent = publishModelEvent("model.call.started", "started", System.currentTimeMillis(), resolved, requestedModel,
+                    stream, effectiveAttribution, callId, "running", null, null, null, false);
             if (effectiveToken != null) {
                 effectiveToken.throwIfCancelled();
             }
@@ -198,6 +206,10 @@ public class ModelService {
             record.put("pricing", pricingOutcome);
             recordLedger(callId, occurredAtMs, resolved, requestedModel, stream, "succeeded", response.usage(),
                     durationMs, null, effectiveAttribution, pricingOutcome, record);
+            publishModelEvent("model.call.completed", "completed", System.currentTimeMillis(), resolved, requestedModel,
+                    stream, effectiveAttribution, callId, "succeeded",
+                    modelStartEvent != null && !modelStartEvent.failed() ? modelStartEvent.eventId() : null,
+                    null, durationMs, Boolean.TRUE.equals(record.get("tokenLedgerRecorded")));
             try {
                 store.save(callId, record);
             } catch (Exception exception) {
@@ -223,6 +235,10 @@ public class ModelService {
                 record.put("pricing", pricingOutcome);
                 recordLedger(callId, occurredAtMs, resolved, requestedModel, stream, record.get("status").toString(), null,
                         durationMs, normalized.code(), effectiveAttribution, pricingOutcome, record);
+                publishModelEvent("model.call.completed", "completed", System.currentTimeMillis(), resolved, requestedModel,
+                        stream, effectiveAttribution, callId, record.get("status").toString(),
+                        modelStartEvent != null && !modelStartEvent.failed() ? modelStartEvent.eventId() : null,
+                        normalized.code(), durationMs, Boolean.TRUE.equals(record.get("tokenLedgerRecorded")));
             }
             try {
                 store.save(callId, record);
@@ -243,6 +259,38 @@ public class ModelService {
             log.warn("model.pricing.failed provider={} model={} reason={}", resolved.providerId(), model, exception.toString());
             return new PricingOutcome(PricingOutcome.UNPRICED, "none", pricing.currency(), null, null, null, false,
                     "pricing error: " + exception.getClass().getSimpleName());
+        }
+    }
+
+    private ExecutionEventPublisher.Published publishModelEvent(String type, String phase, long occurredAtMs,
+                                                                Resolved resolved, String model, boolean stream,
+                                                                ModelAttribution attribution, String callId, String status,
+                                                                String causationId, String errorCode, Long durationMs,
+                                                                boolean tokenLedgerRecorded) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("providerId", resolved.providerId());
+            payload.put("providerSource", resolved.providerSource());
+            payload.put("model", model);
+            payload.put("feature", attribution.feature());
+            payload.put("stream", stream);
+            if (durationMs != null) {
+                payload.put("durationMs", durationMs);
+            }
+            if (errorCode != null) {
+                payload.put("errorCode", errorCode);
+            }
+            if ("completed".equals(phase)) {
+                payload.put("tokenLedgerRecorded", tokenLedgerRecorded);
+            }
+            return executionEvents.publish(new ExecutionEventDraft(
+                    ExecutionEventDraft.id("model", callId, phase), type, occurredAtMs, "core.model",
+                    attribution.caller(), attribution.sessionId(), attribution.taskId(), null, null, null, null,
+                    callId, null, attribution.taskId() != null ? attribution.taskId() : callId,
+                    causationId, status, payload, null));
+        } catch (Exception exception) {
+            log.warn("model.execution_event.failed callId={} type={} reason={}", callId, type, exception.toString());
+            return new ExecutionEventPublisher.Published(ExecutionEventDraft.id("model", callId, phase), false, false, null, true);
         }
     }
 

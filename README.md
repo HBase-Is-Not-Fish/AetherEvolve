@@ -7,7 +7,7 @@
 
 ## 现在就能看到什么
 
-截至 2026-12-28，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，源码继续推进到 **`0.0.5.0`：极简 Token 记录与计价策略**。项目仍在早期，不是稳定发行版。
+截至 2026-12-28，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，`0.0.5.0` 引入极简 Token 记录与计价策略，源码继续推进到 **`0.0.5.1`：统一执行观测地基（O0）**。项目仍在早期，不是稳定发行版。
 
 现在已有：
 
@@ -23,10 +23,11 @@
 - **节点可观测（`0.0.3.0`）**：Vben“概览→分析页”真实显示CPU/内存/磁盘占用、磁盘I/O、网络I/O；默认轻量5秒，可切Pro1秒。菜单将“关于-Vben”归入“项目→Vben”，“项目→太衍”准备承载未来插件库/Agent库/skill库/套件/友情链接，Ant Design Vue演示已隐藏。
 - **模型接入基座（`0.0.4.0`）**：新增可插拔的 `ModelProvider` 槽位，并内置完整的 OpenAI 兼容连接器——非流式与 SSE 流式 chat、tool schema/tool call 分片聚合、usage、图片 content parts、options 透传、超时/取消与错误归一化。内置 Basalt Local 示例源（Ubuntu 审核使用局域网地址，附 loopback 回退；占位 key 为 `basalt-local`），已真实验证 `Qwen3.8-Flash-Next`、`Qwen4-35B-A3B` 的文本、流式、工具调用与视觉输入。模型调用经 `/api/v1/models/chat`，输入/输出写入 INFO 日志并保存逐次调用记录；图片 data URL 在日志与记录中替换为摘要。本版为方便调试，API key 按发起人决定明文保存/返回，不做加密；后续云厂商 SK 源由插件实现。
 - **极简 Token 记录与计价策略（`0.0.5.0`）**：核心内置 SQLite Token 账本（`<workRoot>/.aether/state.sqlite`，WAL），只要模型调用已解析到 provider，成功/失败/取消都会强制入账；usage 缺失保持未知而不是伪造为 0。账本按 provider、模型、任务、会话、功能与调用者归因，重复 callId 幂等。`PricingPolicy` 是单 active 的可插拔计价槽，内置可配置价目表保底；插件异常、超时、非法结果或币种不符会回退内置价目表且不影响模型调用，每次调用保存当时的价格快照。`GET /api/v1/observability/tokens` 支持分钟/小时/日/周/月/年/总计七种粒度，模型列表、图例与序列全部由账本动态生成。Vben“概览→分析页”以 ECharts 展示趋势、模型占比、输入/输出构成和明细表，重启应用后历史统计仍从 SQLite 恢复。仓库包含可编译的 [`pricing-sample`](examples/plugins/pricing-sample/README.md) 参考插件。
+- **统一执行观测地基（O0，`0.0.5.1`）**：新增版本化 `schemaVersion=1` 事件信封与 `execution_events` 追加式 SQLite 表（schema 版本 3）；DAG Attempt、工具调用和模型调用在开始/终态写入 start/terminal 元数据事件，通过 task/session/planRevision/node/attempt/callId/toolCallId 与 causation/correlation 关联。只读 API `GET /api/v1/execution/events` 支持按 task/session 等过滤与游标分页；`/timeline` 从事件重建操作视图，started 无终态显示 `unknown/terminal_missing`，缺失 ID 显示 `unlinked`；`/health` 暴露契约、缺口与事件写入失败计数。事件不复制提示词正文、工具参数/输出或 SK；不改 Token 账本、计价、DAG 状态与现有分析页。历史 0.0.5.0 之前的逐次记录暂不回填，完整运营台与上下文/Worker 投影仍属 O1–O5。
 
 还没做到：
 
-- 没有发布稳定版本；`0.0.5.0` 仍在开发验证中。已有模型接入、持久Token账本、估算成本与分析图表，但尚无动态多源模型路由或运营者聊天工作台/ReAct。
+- 没有发布稳定版本；`0.0.5.1` 仍在开发验证中。已有模型接入、持久Token账本、估算成本与分析图表，以及统一执行观测地基（O0）；但尚无动态多源模型路由、完整上下文/Worker 运营台或运营者聊天工作台/ReAct。
 - 还没有递归式自我改进、自主改码、影子接班或自动增殖的完整闭环。
 - 插件宿主目前只支持受信任的 Java 进程内 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`；`ModelRouter`/UI等其余槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
 
@@ -39,7 +40,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.5.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.5.1.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 完整的构建、运行、API、测试命令、默认样板账号与当前安全限制见[快速开始](docs/getting-started.md)。也可以直接运行公开脚本 `scripts\build.ps1`（Windows）或 `scripts/build.sh`（Linux）。

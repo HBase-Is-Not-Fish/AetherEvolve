@@ -26,6 +26,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.zhiyong.HuJing.AetherEvolve.ApiException;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventDraft;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventPublisher;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionTraceContext;
 import com.zhiyong.HuJing.AetherEvolve.plugin.ToolInvocationService;
 import com.zhiyong.HuJing.AetherEvolve.plugin.ToolRegistry;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolKind;
@@ -44,15 +47,18 @@ public class DagTaskService {
     private final ToolInvocationService tools;
     private final ToolRegistry registry;
     private final ObjectMapper mapper;
+    private final ExecutionEventPublisher executionEvents;
     private final ExecutorService executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-dag-", 0).factory());
     private final Map<String, TaskHandle> handles = new ConcurrentHashMap<>();
     private volatile boolean stopping;
 
-    public DagTaskService(DagStateStore store, ToolInvocationService tools, ToolRegistry registry, ObjectMapper mapper) {
+    public DagTaskService(DagStateStore store, ToolInvocationService tools, ToolRegistry registry, ObjectMapper mapper,
+                          ExecutionEventPublisher executionEvents) {
         this.store = store;
         this.tools = tools;
         this.registry = registry;
         this.mapper = mapper;
+        this.executionEvents = executionEvents;
     }
 
     public Map<String, Object> createTask(String goal, List<DagNodeSpec> nodes, Boolean autoStart, Integer maxParallelism) {
@@ -380,7 +386,7 @@ public class DagTaskService {
                         states.put(spec.id(), "running");
                         running++;
                         launched++;
-                        executor.submit(() -> executeNode(handle, task.planId(), spec, attemptId));
+                        executor.submit(() -> executeNode(handle, task.planId(), task.revision(), spec, attemptId));
                     }
                     if (running == 0 && launched == 0) {
                         boolean allSucceeded = !rows.isEmpty() && rows.stream().allMatch(row -> "succeeded".equals(row.state()));
@@ -422,13 +428,27 @@ public class DagTaskService {
         }
     }
 
-    private void executeNode(TaskHandle handle, String planId, DagNodeSpec spec, String attemptId) {
+    private void executeNode(TaskHandle handle, String planId, int planRevision, DagNodeSpec spec, String attemptId) {
         String attemptStatus = "failed";
         String nodeStatus = "failed";
         String resultJson = null;
         String errorJson = null;
         String payloadJson = "{}";
         boolean skipFinish = false;
+        Map<String, Object> startedPayload = new LinkedHashMap<>();
+        startedPayload.put("nodeKind", spec.kind());
+        if (spec.toolName() != null) {
+            startedPayload.put("toolName", spec.toolName());
+        }
+        ExecutionEventPublisher.Published attemptStarted = executionEvents.publish(new ExecutionEventDraft(
+                ExecutionEventDraft.id("dag-attempt", attemptId, "started"), "dag.attempt.started",
+                System.currentTimeMillis(), "core.dag", "AetherEvolve", null, handle.taskId, planId, planRevision,
+                spec.id(), attemptId, null, null, handle.taskId, null, "running", startedPayload, null));
+        String attemptCausation = attemptStarted.failed() ? null : attemptStarted.eventId();
+        String terminalCausation = attemptCausation;
+        String toolCallIdForEvent = null;
+        String toolStatusForEvent = null;
+        String eventErrorCode = null;
         try {
             if ("delay".equals(spec.kind())) {
                 long duration = spec.durationMs();
@@ -444,10 +464,25 @@ public class DagTaskService {
                 resultJson = mapper.writeValueAsString(result);
                 payloadJson = mapper.writeValueAsString(Map.of("nodeId", spec.id(), "attemptId", attemptId, "status", "succeeded"));
             } else {
+                ExecutionTraceContext trace = new ExecutionTraceContext(null, handle.taskId, planId, planRevision,
+                        spec.id(), attemptId, handle.taskId, attemptCausation);
                 Map<String, Object> invocationResult = tools.invoke(spec.toolName(), spec.arguments(), spec.timeoutMs(),
-                        "dag:" + handle.taskId + ":" + spec.id());
+                        "dag:" + handle.taskId + ":" + spec.id(), trace);
                 resultJson = mapper.writeValueAsString(invocationResult);
                 String status = String.valueOf(invocationResult.get("status"));
+                Object toolCallIdValue = invocationResult.get("toolCallId");
+                if (toolCallIdValue instanceof String text && !text.isBlank()) {
+                    toolCallIdForEvent = text;
+                }
+                toolStatusForEvent = status;
+                Object terminalEventId = invocationResult.get("executionEventId");
+                if (terminalEventId instanceof String text && !text.isBlank()) {
+                    terminalCausation = text;
+                }
+                Object toolError = invocationResult.get("error");
+                if (toolError instanceof Map<?, ?> toolErrorMap && toolErrorMap.get("code") != null) {
+                    eventErrorCode = String.valueOf(toolErrorMap.get("code"));
+                }
                 switch (status) {
                     case "succeeded" -> {
                         attemptStatus = "succeeded";
@@ -486,6 +521,7 @@ public class DagTaskService {
             Thread.currentThread().interrupt();
             attemptStatus = "canceled";
             nodeStatus = "canceled";
+            eventErrorCode = "TOOL_CANCELED";
             errorJson = errorJson("TOOL_CANCELED", "node execution interrupted");
             payloadJson = mapper.writeValueAsString(Map.of("nodeId", spec.id(), "attemptId", attemptId, "status", nodeStatus));
         } catch (Throwable throwable) {
@@ -494,6 +530,7 @@ public class DagTaskService {
                 return;
             }
             log.warn("dag.node.failed taskId={} nodeId={} reason={}", handle.taskId, spec.id(), throwable.toString());
+            eventErrorCode = "NODE_EXECUTION_FAILED";
             errorJson = errorJson("NODE_EXECUTION_FAILED", throwable.getClass().getSimpleName() + ": " + throwable.getMessage());
             payloadJson = mapper.writeValueAsString(Map.of("nodeId", spec.id(), "attemptId", attemptId, "status", nodeStatus));
         } finally {
@@ -505,6 +542,20 @@ public class DagTaskService {
                     store.finishAttempt(handle.taskId, spec.id(), attemptId, attemptStatus, nodeStatus, resultJson, errorJson, payloadJson);
                     handle.lock.notifyAll();
                 }
+                Map<String, Object> completedPayload = new LinkedHashMap<>();
+                completedPayload.put("attemptStatus", attemptStatus);
+                completedPayload.put("nodeStatus", nodeStatus);
+                if (toolStatusForEvent != null) {
+                    completedPayload.put("toolStatus", toolStatusForEvent);
+                }
+                if (eventErrorCode != null) {
+                    completedPayload.put("errorCode", eventErrorCode);
+                }
+                executionEvents.publish(new ExecutionEventDraft(
+                        ExecutionEventDraft.id("dag-attempt", attemptId, "completed"), "dag.attempt.completed",
+                        System.currentTimeMillis(), "core.dag", "AetherEvolve", null, handle.taskId, planId,
+                        planRevision, spec.id(), attemptId, null, toolCallIdForEvent, handle.taskId, terminalCausation,
+                        nodeStatus, completedPayload, null));
             }
         }
     }

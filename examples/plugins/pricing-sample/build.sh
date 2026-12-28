@@ -3,7 +3,7 @@ set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$here/../../.." && pwd)
-api_jar=${1:-"$repo_root/target/aether-0.0.5.0-plugin-api-0.1.jar"}
+api_jar=${1:-"$repo_root/target/aether-0.0.5.1-plugin-api-0.1.jar"}
 if [ ! -f "$api_jar" ]; then
   echo "API jar not found: $api_jar. Build the core first (scripts/build.sh)." >&2
   exit 2

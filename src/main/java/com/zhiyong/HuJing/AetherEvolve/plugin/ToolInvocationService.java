@@ -30,6 +30,9 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 import com.zhiyong.HuJing.AetherEvolve.ApiException;
 import com.zhiyong.HuJing.AetherEvolve.WorkRoot;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventDraft;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionEventPublisher;
+import com.zhiyong.HuJing.AetherEvolve.execution.ExecutionTraceContext;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolDescriptor;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolError;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolInvocation;
@@ -49,13 +52,16 @@ public class ToolInvocationService {
     private final ToolRegistry registry;
     private final WorkRoot workRoot;
     private final ObjectMapper mapper;
+    private final ExecutionEventPublisher executionEvents;
     private final ExecutorService executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("aether-tool-call-", 0).factory());
     private final Map<String, ActiveCall> activeCalls = new ConcurrentHashMap<>();
 
-    public ToolInvocationService(ToolRegistry registry, WorkRoot workRoot, ObjectMapper mapper) {
+    public ToolInvocationService(ToolRegistry registry, WorkRoot workRoot, ObjectMapper mapper,
+                                 ExecutionEventPublisher executionEvents) {
         this.registry = registry;
         this.workRoot = workRoot;
         this.mapper = mapper;
+        this.executionEvents = executionEvents;
     }
 
     public List<Map<String, Object>> listTools() {
@@ -79,6 +85,12 @@ public class ToolInvocationService {
     }
 
     public Map<String, Object> invoke(String toolName, Map<String, Object> arguments, Long requestedTimeoutMs, String idempotencyKey) throws Exception {
+        return invoke(toolName, arguments, requestedTimeoutMs, idempotencyKey, ExecutionTraceContext.empty());
+    }
+
+    public Map<String, Object> invoke(String toolName, Map<String, Object> arguments, Long requestedTimeoutMs,
+                                      String idempotencyKey, ExecutionTraceContext executionContext) throws Exception {
+        ExecutionTraceContext trace = executionContext == null ? ExecutionTraceContext.empty() : executionContext;
         ToolRegistry.Entry entry = registry.find(toolName);
         if (entry == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "TOOL_NOT_FOUND", "工具不存在: " + toolName);
@@ -100,7 +112,7 @@ public class ToolInvocationService {
         }
         String toolCallId = "tc-" + UUID.randomUUID();
         CancellationTokenImpl cancellation = new CancellationTokenImpl();
-        ToolInvocation invocation = new ToolInvocation(toolCallId, descriptor.name(), args, null, null, idempotencyKey);
+        ToolInvocation invocation = new ToolInvocation(toolCallId, descriptor.name(), args, trace.taskId(), trace.attemptId(), idempotencyKey);
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("toolCallId", toolCallId);
         record.put("toolName", descriptor.name());
@@ -114,7 +126,17 @@ public class ToolInvocationService {
         record.put("startedAt", Instant.now().toString());
         record.put("finishedAt", null);
         record.put("durationMs", null);
+        putTraceContext(record, trace);
         persist(record);
+        Map<String, Object> startedPayload = new LinkedHashMap<>();
+        startedPayload.put("toolName", descriptor.name());
+        startedPayload.put("owner", entry.owner());
+        startedPayload.put("providerVersion", entry.version());
+        ExecutionEventPublisher.Published startedEvent = executionEvents.publish(new ExecutionEventDraft(
+                ExecutionEventDraft.id("tool-call", toolCallId, "started"),
+                "tool.call.started", System.currentTimeMillis(), "core.tool", "AetherEvolve",
+                trace.sessionId(), trace.taskId(), trace.planId(), trace.planRevision(), trace.nodeId(), trace.attemptId(),
+                null, toolCallId, trace.correlationId(), trace.causationId(), "running", startedPayload, null));
         long started = System.nanoTime();
         FutureTask<ToolResult> task = new FutureTask<>(() -> callProvider(entry, invocation, cancellation, toolCallId));
         ActiveCall active = new ActiveCall(entry.owner(), entry.generation(), cancellation, task);
@@ -141,6 +163,25 @@ public class ToolInvocationService {
             activeCalls.remove(toolCallId);
         }
         ToolResult normalized = normalize(entry, toolCallId, result, started);
+        long durationMs = (System.nanoTime() - started) / 1_000_000;
+        Map<String, Object> terminalPayload = new LinkedHashMap<>();
+        terminalPayload.put("toolName", descriptor.name());
+        terminalPayload.put("owner", entry.owner());
+        terminalPayload.put("providerVersion", entry.version());
+        terminalPayload.put("ok", normalized.ok());
+        terminalPayload.put("durationMs", durationMs);
+        if (normalized.error() != null) {
+            terminalPayload.put("errorCode", normalized.error().code());
+        }
+        terminalPayload.put("outputBytes", normalized.outputBytes());
+        terminalPayload.put("truncated", normalized.truncated());
+        ExecutionEventPublisher.Published terminalEvent = executionEvents.publish(new ExecutionEventDraft(
+                ExecutionEventDraft.id("tool-call", toolCallId, "completed"),
+                "tool.call.completed", System.currentTimeMillis(), "core.tool", "AetherEvolve",
+                trace.sessionId(), trace.taskId(), trace.planId(), trace.planRevision(), trace.nodeId(), trace.attemptId(),
+                null, toolCallId, trace.correlationId(),
+                startedEvent.failed() ? trace.causationId() : startedEvent.eventId(),
+                normalized.status().name(), terminalPayload, normalized.logRef()));
         record.put("status", normalized.status().name());
         record.put("ok", normalized.ok());
         record.put("output", normalized.output());
@@ -151,7 +192,10 @@ public class ToolInvocationService {
         record.put("artifacts", normalized.artifacts());
         record.put("usage", normalized.usage());
         record.put("finishedAt", Instant.now().toString());
-        record.put("durationMs", (System.nanoTime() - started) / 1_000_000);
+        record.put("durationMs", durationMs);
+        if (terminalEvent != null && !terminalEvent.failed()) {
+            record.put("executionEventId", terminalEvent.eventId());
+        }
         persist(record);
         log.info("tool.invoked toolCallId={} toolName={} owner={} providerVersion={} idempotencyKey={} arguments={} status={} ok={} durationMs={} output={} error={}",
                 toolCallId, descriptor.name(), entry.owner(), entry.version(), idempotencyKey, args,
@@ -272,6 +316,17 @@ public class ToolInvocationService {
         value.put("message", error.message());
         value.put("retryable", error.retryable());
         return value;
+    }
+
+    private static void putTraceContext(Map<String, Object> record, ExecutionTraceContext trace) {
+        if (trace.sessionId() != null) record.put("sessionId", trace.sessionId());
+        if (trace.taskId() != null) record.put("taskId", trace.taskId());
+        if (trace.planId() != null) record.put("planId", trace.planId());
+        if (trace.planRevision() != null) record.put("planRevision", trace.planRevision());
+        if (trace.nodeId() != null) record.put("nodeId", trace.nodeId());
+        if (trace.attemptId() != null) record.put("attemptId", trace.attemptId());
+        if (trace.correlationId() != null) record.put("correlationId", trace.correlationId());
+        if (trace.causationId() != null) record.put("causationId", trace.causationId());
     }
 
     @PreDestroy

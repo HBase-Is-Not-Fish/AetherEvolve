@@ -7,7 +7,7 @@
 
 ## What exists today
 
-As of 2026-12-28, **`0.0.0.0`** is the original GitHub Pre-release; `0.0.1.0` added the microkernel plugin host, `0.0.2.0` added the task DAG kernel, `0.0.3.0` added versioned safe self-updates and host observability, `0.0.4.0` added the model access foundation, and the source has moved to **`0.0.5.0`: minimal token recording and pricing policy**. The project is still early and not a stable release.
+As of 2026-12-28, **`0.0.0.0`** is the original GitHub Pre-release; `0.0.1.0` added the microkernel plugin host, `0.0.2.0` added the task DAG kernel, `0.0.3.0` added versioned safe self-updates and host observability, `0.0.4.0` added the model access foundation, `0.0.5.0` added minimal token recording and pricing policy, and the source has moved to **`0.0.5.1`: unified execution observability foundation (O0)**. The project is still early and not a stable release.
 
 Available now:
 
@@ -23,10 +23,11 @@ Available now:
 - **Host observability (`0.0.3.0`)**: Overview → Analytics shows real CPU/memory/disk usage, disk I/O and network I/O; light mode polls every 5s and Pro mode every 1s. The Vben About entry now lives under Project → Vben; Project → AetherEvolve is ready for future plugin/agent/skill/suite/link entries, and the Ant Design Vue demo is hidden.
 - **Model access foundation (`0.0.4.0`)**: a pluggable `ModelProvider` slot plus a built-in complete OpenAI-compatible connector — non-streaming and SSE streaming chat, tool schemas and accumulated tool-call deltas, usage, image content parts, option pass-through, timeout/cancellation and normalized errors. It includes a Basalt Local sample source (LAN address for Ubuntu review with a loopback fallback; placeholder key `basalt-local`) and was verified against `Qwen3.8-Flash-Next` and `Qwen4-35B-A3B` for text, streaming, tool calls and vision. Calls use `/api/v1/models/chat`; input/output is traced at INFO and each call is recorded, with image data URLs replaced by digests. By founder decision, API keys are intentionally stored and returned in plaintext for early debugging, with no encryption; third-party cloud SK sources are left to plugins.
 - **Minimal token recording and pricing policy (`0.0.5.0`)**: a core SQLite token ledger (`<workRoot>/.aether/state.sqlite`, WAL). Once a model call resolves to a provider, success, failure and cancellation are all recorded; missing usage remains unknown rather than being turned into zero. Rows carry provider, model, task, session, feature and caller attribution, and duplicate callIds are idempotent. `PricingPolicy` is a single-active pluggable slot with a configurable built-in price table as the fallback; plugin errors, timeouts, invalid results or currency mismatches fall back to the built-in table without failing the model call, and each call stores its own price snapshot. `GET /api/v1/observability/tokens` supports minute/hour/day/week/month/year/total granularities, with model lists, legends and series generated dynamically from the ledger. The Vben Overview → Analytics page uses ECharts for trends, model shares, input/output composition and detail tables, and history is restored from SQLite after an application restart. The repository includes a buildable [`pricing-sample`](examples/plugins/pricing-sample/README.md) reference plugin.
+- **Unified execution observability foundation (O0, `0.0.5.1`)**: a versioned `schemaVersion=1` event envelope and an append-only `execution_events` table in SQLite (schema version 3). DAG Attempts, tool calls and model calls write start/terminal metadata events linked by task/session/planRevision/node/attempt/callId/toolCallId plus causation/correlation. Read-only `GET /api/v1/execution/events` filters by task/session etc. and uses cursor pagination; `/timeline` rebuilds operations from events, showing started-without-terminal as `unknown/terminal_missing` and missing IDs as `unlinked`; `/health` exposes the contract, gaps and event-write failure counts. Events do not copy prompt bodies, tool arguments/output or SK secrets, and the token ledger, pricing, DAG state and existing analytics page are unchanged. Historical records before 0.0.5.0 are not backfilled yet; the full operations console and context/worker projections remain O1–O5.
 
 Not yet done:
 
-- No stable release. `0.0.5.0` is still in development validation. Model access, a persistent token ledger, estimated cost and analytics charts exist, but there is no dynamic multi-source model router or operator chat workbench/ReAct yet.
+- No stable release. `0.0.5.1` is still in development validation. Model access, a persistent token ledger, estimated cost and analytics charts exist, together with the unified execution observability foundation (O0); there is still no dynamic multi-source model router, full context/worker operations console or operator chat workbench/ReAct.
 - There is no complete loop for recursive self-improvement, autonomous code changes, shadow takeover or automatic teammate propagation.
 - The plugin host currently supports trusted in-process Java `ToolProvider`, `ModelProvider` and `PricingPolicy` plugins only. Other slots (`ModelRouter`, UI, etc.), out-of-process plugins in other languages, MCP, cluster discovery and cross-machine task graphs are later work and are not available today.
 
@@ -39,7 +40,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.5.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.5.1.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 See the [getting started guide](docs/getting-started.md) (Chinese) for full build/run/API/test commands, the default sample account and current security limitations. Public helper scripts are available at `scripts\build.ps1` (Windows) and `scripts/build.sh` (Linux).
