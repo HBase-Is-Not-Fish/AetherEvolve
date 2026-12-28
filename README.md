@@ -7,7 +7,7 @@
 
 ## 现在就能看到什么
 
-截至 2026-12-27，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，源码继续推进到 **`0.0.3.0`：版本化安全自更新与节点可观测**。项目仍在早期，不是稳定发行版。
+截至 2026-12-28，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，源码继续推进到 **`0.0.4.0`：模型接入基座**。项目仍在早期，不是稳定发行版。
 
 现在已有：
 
@@ -21,12 +21,13 @@
 - **任务 DAG 内核（`0.0.2.0` 引入）**：节点/依赖/状态、本地并行分支与汇合、SQLite 检查点与重启续跑、运行中增删/替换尚未执行的节点；已确认完成的节点不重复有副作用的执行。
 - **版本化自更新（`0.0.3.0`）**：Vben“系统→更新中心”可从 http(s) URL 或本地上传 `.zip`；校验整体/SDK/jar摘要，独立JVM预验 health+version，通过后原子切换版本指针并重启；supervisor启动失败自动回退上一版。还支持“检测最新版”和已编译GitHub Release下拉选择/跳转Release页面；仅源码的轻量Release不会被误当作可安装包。兼容旧 `0.0.0.0` zip布局；插件库包规范已预埋（本版未启用安装）。详见[发布包与自更新规范](docs/releases/RELEASE_STANDARD.md)。
 - **节点可观测（`0.0.3.0`）**：Vben“概览→分析页”真实显示CPU/内存/磁盘占用、磁盘I/O、网络I/O；默认轻量5秒，可切Pro1秒；模型Token/成本面板已预埋给后续模型路由版本。菜单将“关于-Vben”归入“项目→Vben”，“项目→太衍”准备承载未来插件库/Agent库/skill库/套件/友情链接，Ant Design Vue演示已隐藏。
+- **模型接入基座（`0.0.4.0`）**：新增可插拔的 `ModelProvider` 槽位，并内置完整的 OpenAI 兼容连接器——非流式与 SSE 流式 chat、tool schema/tool call 分片聚合、usage、图片 content parts、options 透传、超时/取消与错误归一化。内置 Basalt Local 示例源（Ubuntu 审核使用局域网地址，附 loopback 回退；占位 key 为 `basalt-local`），已真实验证 `Qwen3.8-Flash-Next`、`Qwen4-35B-A3B` 的文本、流式、工具调用与视觉输入。模型调用经 `/api/v1/models/chat`，输入/输出写入 INFO 日志并保存逐次调用记录；图片 data URL 在日志与记录中替换为摘要。本版为方便调试，API key 按发起人决定明文保存/返回，不做加密；后续云厂商 SK 源由插件实现。
 
 还没做到：
 
-- 没有发布稳定版本；`0.0.3.0` 仍在开发验证中，当前重点是自更新与节点可观测；尚无模型规划/ReAct 或聊天入口。
+- 没有发布稳定版本；`0.0.4.0` 仍在开发验证中。已有模型接入、调用记录与能力发现，但尚无模型路由、持久Token账本、成本估算或运营者聊天工作台/ReAct。
 - 还没有递归式自我改进、自主改码、影子接班或自动增殖的完整闭环。
-- 插件宿主目前只支持受信任的 Java 进程内 `ToolProvider`；模型/路由/UI等槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
+- 插件宿主目前只支持受信任的 Java 进程内 `ToolProvider` 与 `ModelProvider`；路由/UI等其余槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
 
 ## 从源码构建与运行
 
@@ -37,7 +38,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.4.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 完整的构建、运行、API、测试命令、默认样板账号与当前安全限制见[快速开始](docs/getting-started.md)。也可以直接运行公开脚本 `scripts\build.ps1`（Windows）或 `scripts/build.sh`（Linux）。

@@ -7,7 +7,7 @@
 
 ## What exists today
 
-As of 2026-12-27, **`0.0.0.0`** is the original GitHub Pre-release; `0.0.1.0` added the microkernel plugin host, `0.0.2.0` added the task DAG kernel, and the source has moved to **`0.0.3.0`: versioned safe self-updates and host observability**. The project is still early and not a stable release.
+As of 2026-12-28, **`0.0.0.0`** is the original GitHub Pre-release; `0.0.1.0` added the microkernel plugin host, `0.0.2.0` added the task DAG kernel, `0.0.3.0` added versioned safe self-updates and host observability, and the source has moved to **`0.0.4.0`: model access foundation**. The project is still early and not a stable release.
 
 Available now:
 
@@ -21,12 +21,13 @@ Available now:
 - **Task DAG kernel (introduced in `0.0.2.0`)**: nodes/dependencies/states, local parallel branches and joins, SQLite checkpoints and restart continuation, live add/remove/replace of not-yet-executed nodes; confirmed nodes are not executed again with side effects.
 - **Versioned self-update (`0.0.3.0`)**: the Vben System → Updates page accepts an http(s) ZIP URL or local upload; archive/SDK/jar digests are verified, a separate JVM preflights health+version, the atomic active pointer switches and restarts, and the supervisor automatically rolls back on a failed boot. It also checks GitHub Releases, offers a dropdown of releases that actually contain a compiled ZIP, opens release pages, and never mistakes a source-only lightweight release for an installable package. Legacy `0.0.0.0` ZIP layout is accepted; plugin-library package schemas are reserved but installation is not enabled yet. See the [release package and self-update standard](docs/releases/RELEASE_STANDARD.md).
 - **Host observability (`0.0.3.0`)**: Overview → Analytics shows real CPU/memory/disk usage, disk I/O and network I/O; light mode polls every 5s and Pro mode every 1s. Model token/cost panels are placeholders reserved for later routing versions. The Vben About entry now lives under Project → Vben; Project → AetherEvolve is ready for future plugin/agent/skill/suite/link entries, and the Ant Design Vue demo is hidden.
+- **Model access foundation (`0.0.4.0`)**: a pluggable `ModelProvider` slot plus a built-in complete OpenAI-compatible connector — non-streaming and SSE streaming chat, tool schemas and accumulated tool-call deltas, usage, image content parts, option pass-through, timeout/cancellation and normalized errors. It includes a Basalt Local sample source (LAN address for Ubuntu review with a loopback fallback; placeholder key `basalt-local`) and was verified against `Qwen3.8-Flash-Next` and `Qwen4-35B-A3B` for text, streaming, tool calls and vision. Calls use `/api/v1/models/chat`; input/output is traced at INFO and each call is recorded, with image data URLs replaced by digests. By founder decision, API keys are intentionally stored and returned in plaintext for early debugging, with no encryption; third-party cloud SK sources are left to plugins.
 
 Not yet done:
 
-- No stable release. `0.0.3.0` is still in development validation; the current focus is self-update and observability, with no model planner/ReAct or chat entry yet.
+- No stable release. `0.0.4.0` is still in development validation. Model access, call records and capability discovery exist, but there is no model router, persistent token ledger, cost estimation or operator chat workbench/ReAct yet.
 - There is no complete loop for recursive self-improvement, autonomous code changes, shadow takeover or automatic teammate propagation.
-- The plugin host currently supports trusted in-process Java `ToolProvider` plugins only. Other slots (models, routing, UI, etc.), out-of-process plugins in other languages, MCP, cluster discovery and cross-machine task graphs are later work and are not available today.
+- The plugin host currently supports trusted in-process Java `ToolProvider` and `ModelProvider` plugins only. Other slots (routing, UI, etc.), out-of-process plugins in other languages, MCP, cluster discovery and cross-machine task graphs are later work and are not available today.
 
 ## Build and run from source
 
@@ -37,7 +38,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.4.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 See the [getting started guide](docs/getting-started.md) (Chinese) for full build/run/API/test commands, the default sample account and current security limitations. Public helper scripts are available at `scripts\build.ps1` (Windows) and `scripts/build.sh` (Linux).

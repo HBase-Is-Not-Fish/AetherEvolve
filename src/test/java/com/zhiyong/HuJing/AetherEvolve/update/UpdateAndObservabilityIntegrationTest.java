@@ -68,7 +68,7 @@ class UpdateAndObservabilityIntegrationTest {
     void updateStatusAdvertisesCoreAndReservedPluginKindsWithoutPretendingPluginInstall() throws Exception {
         JsonNode status = get("/api/v1/updates");
         assertTrue(status.path("ok").asBoolean());
-        assertEquals("0.0.3.0", status.path("currentVersion").asText());
+        assertEquals("0.0.4.0", status.path("currentVersion").asText());
         assertFalse(status.path("supervisorMode").asBoolean());
         assertEquals("core", status.path("supportedKinds").get(0).asText());
         assertTrue(status.path("reservedKinds").toString().contains("plugin-library"));
@@ -81,7 +81,7 @@ class UpdateAndObservabilityIntegrationTest {
     void observabilityReturnsRealHostMetricsWithAdaptiveModeAndHonestTokenPlaceholder() throws Exception {
         JsonNode light = get("/api/v1/observability/overview?mode=light");
         assertTrue(light.path("ok").asBoolean());
-        assertEquals("0.0.3.0", light.path("coreVersion").asText());
+        assertEquals("0.0.4.0", light.path("coreVersion").asText());
         assertEquals(5000, light.path("refresh").path("intervalMs").asInt());
         assertNotNull(light.path("memory").path("totalBytes"));
         assertTrue(light.path("memory").path("totalBytes").asLong() > 0);

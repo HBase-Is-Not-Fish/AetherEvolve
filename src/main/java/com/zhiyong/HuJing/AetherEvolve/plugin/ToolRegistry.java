@@ -34,9 +34,7 @@ public class ToolRegistry {
     }
 
     public synchronized List<Entry> activateGeneration(String pluginId, String version, String generation, List<ToolProvider> providers) {
-        if (providers == null || providers.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "PLUGIN_NOT_VALID", "插件没有注册任何 ToolProvider");
-        }
+        providers = providers == null ? List.of() : providers;
         Map<String, ToolProvider> candidate = new LinkedHashMap<>();
         for (ToolProvider provider : providers) {
             ToolDescriptor descriptor;

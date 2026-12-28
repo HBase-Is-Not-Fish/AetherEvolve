@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginContext;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginLogger;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.Registration;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProvider;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolProvider;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReport;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReporter;
@@ -32,10 +33,12 @@ final class PluginContextImpl implements PluginContext {
     private final PluginLogger logger;
     private final UsageReporter usage;
     private final List<RegistrationImpl> registrations = new CopyOnWriteArrayList<>();
+    private final List<ModelRegistrationImpl> modelRegistrations = new CopyOnWriteArrayList<>();
     private volatile Map<String, Object> config;
     private volatile boolean revoked;
     private volatile boolean committed;
     private volatile Consumer<ToolProvider> onLateClose;
+    private volatile Consumer<ModelProvider> onLateModelClose;
 
     PluginContextImpl(String pluginId, String pluginVersion, Map<String, Object> config) {
         this.pluginId = pluginId;
@@ -113,6 +116,25 @@ final class PluginContextImpl implements PluginContext {
         return registration;
     }
 
+    @Override
+    public Registration register(ModelProvider provider) {
+        if (revoked) {
+            throw new IllegalStateException("plugin context revoked");
+        }
+        if (provider == null) {
+            throw new IllegalArgumentException("model provider is null");
+        }
+        if (committed) {
+            throw new IllegalStateException("late registration requires explicit host support");
+        }
+        if (provider.descriptor() == null) {
+            throw new IllegalArgumentException("model provider descriptor is null");
+        }
+        ModelRegistrationImpl registration = new ModelRegistrationImpl(provider);
+        modelRegistrations.add(registration);
+        return registration;
+    }
+
     List<ToolProvider> activeProviders() {
         List<ToolProvider> result = new ArrayList<>();
         for (RegistrationImpl registration : registrations) {
@@ -123,8 +145,19 @@ final class PluginContextImpl implements PluginContext {
         return List.copyOf(result);
     }
 
-    void commit(Consumer<ToolProvider> onLateClose) {
+    List<ModelProvider> activeModelProviders() {
+        List<ModelProvider> result = new ArrayList<>();
+        for (ModelRegistrationImpl registration : modelRegistrations) {
+            if (registration.active.get()) {
+                result.add(registration.provider);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    void commit(Consumer<ToolProvider> onLateClose, Consumer<ModelProvider> onLateModelClose) {
         this.onLateClose = onLateClose;
+        this.onLateModelClose = onLateModelClose;
         this.committed = true;
     }
 
@@ -153,6 +186,22 @@ final class PluginContextImpl implements PluginContext {
         public void close() {
             if (active.compareAndSet(true, false) && committed && onLateClose != null) {
                 onLateClose.accept(provider);
+            }
+        }
+    }
+
+    private final class ModelRegistrationImpl implements Registration {
+        private final ModelProvider provider;
+        private final AtomicBoolean active = new AtomicBoolean(true);
+
+        private ModelRegistrationImpl(ModelProvider provider) {
+            this.provider = provider;
+        }
+
+        @Override
+        public void close() {
+            if (active.compareAndSet(true, false) && committed && onLateModelClose != null) {
+                onLateModelClose.accept(provider);
             }
         }
     }

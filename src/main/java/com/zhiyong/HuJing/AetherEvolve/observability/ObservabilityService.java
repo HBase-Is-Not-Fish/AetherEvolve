@@ -149,7 +149,7 @@ public class ObservabilityService {
     private Map<String, Object> tokenPlaceholder() {
         Map<String, Object> tokens = new LinkedHashMap<>();
         tokens.put("available", false);
-        tokens.put("reason", "模型路由与Token账本尚未接入；0.0.4.0起按模型/供应商填充此面板");
+        tokens.put("reason", "模型接入基座已在0.0.4.0落地；持久Token账本与模型路由聚合将在0.0.5.0/0.0.6.0接入此面板");
         tokens.put("totalTokens", 0);
         tokens.put("promptTokens", 0);
         tokens.put("completionTokens", 0);

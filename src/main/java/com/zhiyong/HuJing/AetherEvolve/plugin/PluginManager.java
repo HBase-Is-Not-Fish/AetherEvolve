@@ -39,6 +39,8 @@ import com.zhiyong.HuJing.AetherEvolve.plugin.api.Registration;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.TaiyanPlugin;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolDescriptor;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolProvider;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProvider;
+import com.zhiyong.HuJing.AetherEvolve.model.ModelProviderRegistry;
 
 /**
  * @Author 虎鲸不是鱼
@@ -51,16 +53,18 @@ public class PluginManager {
     private final WorkRoot workRoot;
     private final ObjectMapper mapper;
     private final ToolRegistry registry;
+    private final ModelProviderRegistry modelRegistry;
     private final ToolInvocationService invocations;
     private final Map<String, InstalledVersion> installed = new LinkedHashMap<>();
     private final Map<String, ActivePlugin> active = new ConcurrentHashMap<>();
     private final Map<String, Desired> desired = new LinkedHashMap<>();
     private final List<Map<String, Object>> tombstones = new ArrayList<>();
 
-    public PluginManager(WorkRoot workRoot, ObjectMapper mapper, ToolRegistry registry, ToolInvocationService invocations) {
+    public PluginManager(WorkRoot workRoot, ObjectMapper mapper, ToolRegistry registry, ModelProviderRegistry modelRegistry, ToolInvocationService invocations) {
         this.workRoot = workRoot;
         this.mapper = mapper;
         this.registry = registry;
+        this.modelRegistry = modelRegistry;
         this.invocations = invocations;
     }
 
@@ -161,29 +165,36 @@ public class PluginManager {
                 Thread.currentThread().setContextClassLoader(oldTccl);
             }
             List<ToolProvider> providers = context.activeProviders();
-            if (providers.isEmpty()) {
-                throw new IllegalArgumentException("插件未注册任何 ToolProvider");
+            List<ModelProvider> modelProviders = context.activeModelProviders();
+            if (providers.isEmpty() && modelProviders.isEmpty()) {
+                throw new IllegalArgumentException("插件未注册任何 ToolProvider 或 ModelProvider");
             }
-            if (manifest.declaredToolKeys() != null) {
-                Set<String> actual = new LinkedHashSet<>();
-                for (ToolProvider provider : providers) {
-                    ToolDescriptor descriptor = provider.descriptor();
-                    if (descriptor != null) {
-                        actual.add(descriptor.name());
-                    }
-                }
-                if (!actual.equals(manifest.declaredToolKeys())) {
-                    throw new IllegalArgumentException("manifest slots.keys 与实际注册工具不一致");
-                }
+            Set<String> actualToolNames = new LinkedHashSet<>(providerNames(providers));
+            Set<String> actualModelNames = new LinkedHashSet<>(modelProviderNames(modelProviders));
+            if (!manifest.declaredSlots().contains("ToolProvider") && !actualToolNames.isEmpty()
+                    || !manifest.declaredSlots().contains("ModelProvider") && !actualModelNames.isEmpty()) {
+                throw new IllegalArgumentException("manifest slots 与已注册扩展槽不一致");
+            }
+            if (manifest.declaredSlots().contains("ToolProvider") && actualToolNames.isEmpty()
+                    || manifest.declaredSlots().contains("ModelProvider") && actualModelNames.isEmpty()) {
+                throw new IllegalArgumentException("manifest slots 声明的扩展槽未注册任何实现");
+            }
+            if (manifest.declaredToolKeys() != null && !actualToolNames.equals(manifest.declaredToolKeys())) {
+                throw new IllegalArgumentException("manifest slots.keys 与实际注册工具不一致");
+            }
+            if (manifest.declaredModelKeys() != null && !actualModelNames.equals(manifest.declaredModelKeys())) {
+                throw new IllegalArgumentException("manifest slots.keys 与实际注册模型提供方不一致");
             }
             registry.activateGeneration(pluginId, version, generation, providers);
+            modelRegistry.activateGeneration(pluginId, generation, modelProviders);
             ActivePlugin newActive = new ActivePlugin(manifest, instance, context, loader, generation);
-            context.commit(provider -> registry.removeProvider(pluginId, provider));
+            context.commit(provider -> registry.removeProvider(pluginId, provider), provider -> modelRegistry.removeProvider(pluginId, provider));
             active.put(pluginId, newActive);
             desired.put(pluginId, new Desired(version, effective));
             target.state = "active";
             target.error = null;
             target.tools = providerNames(providers);
+            target.models = modelProviderNames(modelProviders);
             for (InstalledVersion entry : installed.values()) {
                 if (entry.id.equals(pluginId) && !entry.version.equals(version) && !"invalid".equals(entry.state)) {
                     entry.state = "validated";
@@ -194,7 +205,7 @@ public class PluginManager {
                 detach(current);
             }
             String tccl = "plugin.enabled";
-            log.info("{} pluginId={} version={} generation={} tools={}", tccl, pluginId, version, generation, target.tools);
+            log.info("{} pluginId={} version={} generation={} tools={} models={}", tccl, pluginId, version, generation, target.tools, target.models);
         } catch (Exception exception) {
             if (context != null) {
                 context.revoke();
@@ -209,15 +220,18 @@ public class PluginManager {
                 }
             }
             registry.removeOwner(pluginId);
+            modelRegistry.removeOwner(pluginId);
             if (current != null) {
                 restoreActiveRegistry(current);
                 target.state = "failed";
                 target.tools = List.of();
+                target.models = List.of();
                 target.error = exception.getMessage();
                 active.put(pluginId, current);
             } else {
                 target.state = "failed";
                 target.tools = List.of();
+                target.models = List.of();
                 target.error = exception.getMessage();
             }
             log.warn("plugin.enable.failed pluginId={} version={} reason={}", pluginId, version, exception.toString());
@@ -292,6 +306,7 @@ public class PluginManager {
         boolean wasCurrent = active.remove(old.manifest.id(), old);
         if (wasCurrent) {
             registry.removeOwner(old.manifest.id());
+            modelRegistry.removeOwner(old.manifest.id());
         }
         invocations.cancelGeneration(old.manifest.id(), old.generation);
         stopBestEffort(old.instance, old.loader, old.manifest.id() + "@" + old.manifest.version());
@@ -331,6 +346,7 @@ public class PluginManager {
     private void restoreActiveRegistry(ActivePlugin current) {
         try {
             registry.activateGeneration(current.manifest.id(), current.manifest.version(), current.generation, current.context.activeProviders());
+            modelRegistry.activateGeneration(current.manifest.id(), current.generation, current.context.activeModelProviders());
         } catch (Exception exception) {
             log.warn("plugin.old_registry_restore.failed pluginId={} reason={}", current.manifest.id(), exception.getMessage());
         }
@@ -480,6 +496,7 @@ public class PluginManager {
             item.put("state", entry.state);
             item.put("error", entry.error);
             item.put("tools", entry.tools);
+            item.put("models", entry.models);
             item.put("requiredDependencies", entry.manifest == null ? List.of() : entry.manifest.requiredDependencies());
             item.put("optionalDependencies", entry.manifest == null ? List.of() : entry.manifest.optionalDependencies());
             @SuppressWarnings("unchecked")
@@ -502,6 +519,16 @@ public class PluginManager {
     private List<String> providerNames(List<ToolProvider> providers) {
         List<String> names = new ArrayList<>();
         for (ToolProvider provider : providers) {
+            if (provider.descriptor() != null) {
+                names.add(provider.descriptor().name());
+            }
+        }
+        return names;
+    }
+
+    private List<String> modelProviderNames(List<ModelProvider> providers) {
+        List<String> names = new ArrayList<>();
+        for (ModelProvider provider : providers) {
             if (provider.descriptor() != null) {
                 names.add(provider.descriptor().name());
             }
@@ -613,6 +640,7 @@ public class PluginManager {
         private String state = "discovered";
         private String error;
         private List<String> tools = new ArrayList<>();
+        private List<String> models = new ArrayList<>();
 
         private InstalledVersion(String id, String version, Path path) {
             this.id = id;

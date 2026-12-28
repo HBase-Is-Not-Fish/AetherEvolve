@@ -1,6 +1,6 @@
-# 从源码构建、运行与验证（0.0.3.0）
+# 从源码构建、运行与验证（0.0.4.0）
 
-本文说明太衍 AetherEvolve `0.0.3.0` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。
+本文说明太衍 AetherEvolve `0.0.4.0` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。本版在 0.0.3.0 的自更新与节点可观测之上新增**模型接入基座**。
 
 ## 1. 环境要求
 
@@ -49,14 +49,14 @@ Linux 等价脚本为 `scripts/build.sh`：
 bash scripts/build.sh
 ```
 
-`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.3.0.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
+`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.4.0.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
 
-同一个 package 还会产出 `target/aether-0.0.3.0-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
+同一个 package 还会产出 `target/aether-0.0.4.0-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
 
 ## 3. 运行
 
 ```powershell
-java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.4.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 浏览器打开 `http://127.0.0.1:8080/`。
@@ -69,7 +69,7 @@ java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=808
 可在启动参数中设置工作根目录（上传文件、`.aether/logs/operations/` 日志都在这里）：
 
 ```powershell
-java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
+java -jar target/aether-0.0.4.0.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
 ```
 
 不传 `aether.work-root` 时默认使用进程当前工作目录。
@@ -81,7 +81,7 @@ java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=808
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /health` | 节点健康状态、workRoot、os、应用启动时刻`startedAt`与`uptimeMs`、主机启动时刻`serverBootAt`与`serverUptimeMs`（主机开机时间取不到时为null） |
-| `GET /version` | 名称、`coreVersion: 0.0.3.0`、JDK、OS |
+| `GET /version` | 名称、`coreVersion: 0.0.4.0`、JDK、OS |
 | `POST /auth/login` | JSON `{ "username": "AetherEvolve", "password": "123456" }`，返回 `accessToken`、`tokenType`、`expiresIn` |
 | `POST /auth/logout` | 注销当前内存 token |
 | `GET /auth/me`、`GET /auth/codes`、`GET /user/info` | Vben 管理台使用的当前管理员信息 |
@@ -103,6 +103,13 @@ java -jar target/aether-0.0.3.0.jar --server.address=127.0.0.1 --server.port=808
 | `POST /tasks/{taskId}/plan/revise` | 运行中/创建后改图：JSON `{reason,add:[NodeSpec...],remove:[nodeId...],replace:[NodeSpec...]}`，只允许 pending/ready 节点 |
 | `GET /tasks/{taskId}/events` | 任务事件：task.created、node.started/succeeded/failed、plan.revised、task.succeeded/failed 等 |
 | `GET /observability/overview?mode=light\|pro` | 节点可观测：CPU/内存/磁盘占用、磁盘IO/网络IO速率；Token账本字段已预留给后续模型/路由版本。light建议5秒，pro建议1秒 |
+| `GET /models` | 模型源总览：内置/自定义配置（含明文 `apiKey` 与明文提示）、发现到的模型能力、已注册的插件 `ModelProvider` |
+| `POST /models/providers` | 新增或更新自定义 OpenAI 兼容源：`{id,displayName?,type:"openai-compatible",baseUrl,apiKey?,fallbackBaseUrls?,timeoutMs?,enabled?}`；**apiKey 明文保存与返回** |
+| `PUT /models/providers/{id}`、`DELETE /models/providers/{id}` | 更新（`{id}`可省略）或删除自定义源；内置 `basalt-local` 不可修改/删除 |
+| `POST /models/providers/{id}/discover?refresh=true` | 探测 `GET {baseUrl}/models`；主地址失败时依次尝试回退地址，缓存模型能力 |
+| `POST /models/chat?provider=...` | OpenAI 兼容 chat 请求：`{model,messages,tools?,tool_choice?,stream?,...}`；`provider` 可省略时按已发现模型匹配，额外字段全部透传 |
+| `GET /model-calls?limit=20`、`GET /model-calls/{callId}` | 最近的模型调用摘要/单次完整记录（请求、响应、usage、错误与状态） |
+| `POST /model-calls/{callId}/cancel` | 取消正在进行的模型调用 |
 | `GET /updates` | 更新中心状态：当前/活动/上一版本、已暂存候选、上次失败、历史与格式能力 |
 | `POST /updates/upload` | multipart：`file`（.zip）、可选`sha256`、`activate=true|false`；校验→独立JVM预验→暂存/激活 |
 | `POST /updates/download` | JSON `{url,sha256?,activate?}`；从GitHub/CDN下载.zip后走同一校验/预验流程 |
@@ -122,7 +129,7 @@ Vben工作台右下角显示两段实时运行时长：**太衍已运行**（本
 - 启用版本+配置持久化在 `<workRoot>/.aether/plugins/state.json`，工具调用记录在 `<workRoot>/.aether/tool-calls/`。插件崩溃/启动失败/清单不合法不会拖垮核心；插件同库不同版本由各自 classloader 隔离。
 - 插件是受信任代码，不是沙箱；本版不提供进程外/跨语言插件、UI插件、MCP、模型/路由等其他槽位。完整清单、API、示例与操作步骤见[插件文档](plugins/README.md)和[Java 插件指南](plugins/JAVA_PLUGIN_GUIDE.md)。
 
-### 任务 DAG 内核（0.0.3.0）
+### 任务 DAG 内核（0.0.2.0，0.0.4.0延续）
 
 - 节点 `kind` 目前支持 `tool`（调用工具表里的真实工具：`toolName`、`arguments`、可选 `timeoutMs`）与 `delay`（只读的可控等待：`durationMs`），每个节点有稳定 `id`、可选 `title`、`dependsOn[]`。提交时校验DAG无环、依赖存在、id合法。
 - 任务状态：`created → running → succeeded | failed | blocked`；节点状态：`pending`（依赖满足时对外显示`ready`）→`running`→`succeeded|failed|canceled|unknown`。每次实际执行产生不可变 Attempt 记录。
@@ -147,7 +154,51 @@ $task = Invoke-RestMethod "$base/api/v1/tasks" -Method Post -Headers $headers -C
 Invoke-RestMethod "$base/api/v1/tasks/$($task.taskId)" -Headers $headers
 ```
 
-### 版本化自更新与节点可观测（0.0.3.0）
+### 模型接入基座（0.0.4.0）
+
+- **槽位与插件**：`plugin-api` 新增 `ModelProvider.invoke(ModelRequest, ModelStreamListener, CancellationToken)`、`ModelProviderDescriptor`、`ModelRequest`/`ModelResponse`/`ModelChoice`/`ModelToolCall`/`ModelUsage` 与流式监听器；`PluginContext.register(ModelProvider)` 与 `ToolProvider` 共用按代提交、失败回滚、禁用/卸载撤销的生命周期。插件清单 `slots` 支持 `ModelProvider`；只注册模型提供方、不注册工具的插件也可启用。路由、Anthropic 等厂商协议留给后续官方/社区插件，内核不硬编码。
+- **完整 OpenAI 兼容连接器**：非流式与 SSE 流式 chat；`messages`/`tools`/`tool_choice` 保留标准 OpenAI JSON 形状（含 `image_url` 等图片 content parts）；流式 `reasoning_content`、文本增量、`tool_calls` 分片按 index/id 聚合、末尾 usage 块；请求 `options` 无字段白名单地透传（`max_tokens`、`temperature`、`reasoning_effort`、`stream_options` 等）。`stream=true` 时默认补 `stream_options.include_usage=true`（已有则尊重调用方）。`GET /models` 发现映射上下文长度、输入模态、推理档位、状态等能力元数据，未知字段保留在 metadata。
+- **内置 Basalt Local 示例源**：`id=basalt-local`、`type=openai-compatible`，默认 `baseUrl=http://192.168.88.1:18080/v1`（开发机 LAN 地址，Ubuntu VM 可访问），回退 `http://127.0.0.1:18080/v1`，占位 `apiKey=basalt-local`。可用启动参数覆盖：`--aether.models.basalt.base-url=...`、`--aether.models.basalt.fallback-url=...`、`--aether.models.basalt.api-key=...`。在 Ubuntu 审核实例上不要把主地址改回 loopback；只有同一台主机才是本机。其他标准 OpenAI 兼容云源用 `POST /api/v1/models/providers` 配置，厂商专有 SK 源以后由插件提供。
+- **明文配置（早期调试点）**：按发起人 0.0.4.0 期间的决定，自定义源保存在 `<workRoot>/.aether/models/providers.json`，`apiKey` 明文保存；`GET /models` 也返回明文 `apiKey` 和 `apiKeyPlaintextNotice`，便于调试，不做加密/KMS。共享机器上请限制 workRoot 权限；不要因为支持明文就把无关的真实生产密钥写入日志或公开仓库。
+- **真实调用**：`POST /api/v1/models/chat` 的 body 就是标准 OpenAI chat 请求，额外 `provider` 或查询参数指定源；省略时按已配置源发现到的模型 id 自动匹配（插件提供方需显式指定名称）。非流式返回 `{ok,callId,durationMs,response,usage}`。流式（`stream:true`）返回 SSE：`start`、`text_delta`、`reasoning_delta`、`tool_call_delta`、`response`、`done`、`error` 事件，每行 `data:` 为 JSON；最终 `response` 带完整归一化响应和 usage。
+- **调用留痕**：每次调用生成 `mc-...` callId，写入 `<workRoot>/.aether/model-calls/<callId>.json`，记录从 running 到 succeeded/failed/canceled 的终态、请求（含 messages/tools/options）、响应、usage、错误细节和耗时。后端在 INFO 日志写 `model.chat.request` 与 `model.chat.response`，包含模型输入文本与输出；图片 data URL 在日志/记录中替换为 `<data-url omitted sha256=... bytes=...>`，不记录 base64 本体。
+- **错误归一**：上游 400/401/403/404/429/5xx 映射为 `MODEL_BAD_REQUEST`、`MODEL_AUTH_FAILED`、`MODEL_RATE_LIMITED`、`MODEL_UPSTREAM_ERROR` 等 `error.code`；details 带 `upstreamStatus`/`upstreamCode`/`upstreamType`/`upstreamParam`。超时 `MODEL_TIMEOUT`、连接失败 `MODEL_CONNECTION_FAILED`、取消 `MODEL_CANCELED`、响应无法解析 `MODEL_INVALID_RESPONSE`。错误不会伪造成功，也不会替换调用记录。
+
+配置一个自定义源的示例（把 `example-key` 换成测试/包周期 key；本版会明文保存和返回）：
+
+```powershell
+$base = 'http://127.0.0.1:8080'
+$login = Invoke-RestMethod "$base/api/v1/auth/login" -Method Post -ContentType 'application/json' -Body '{"username":"AetherEvolve","password":"123456"}'
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
+$provider = @{
+  id = 'my-openai-compatible'; displayName = 'My OpenAI-compatible source'
+  type = 'openai-compatible'; baseUrl = 'https://example.invalid/v1'; apiKey = 'example-key'
+  fallbackBaseUrls = @(); timeoutMs = 300000; enabled = $true
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod "$base/api/v1/models/providers" -Method Post -Headers $headers -ContentType 'application/json' -Body $provider
+Invoke-RestMethod "$base/api/v1/models/providers/my-openai-compatible/discover?refresh=true" -Method Post -Headers $headers
+```
+
+调用内置 Basalt Local（自动匹配模型；`reasoning_effort=none` 只是示例，按模型实际能力选择）：
+
+```powershell
+$chat = @{
+  model = 'Qwen3.8-Flash-Next'
+  messages = @(@{ role = 'user'; content = 'Reply with exactly: pong' })
+  max_tokens = 16; temperature = 0; reasoning_effort = 'none'
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -ContentType 'application/json' -Body $chat
+```
+
+图片输入使用标准 OpenAI 形状（示例省略读取图片的代码；不要把 base64 写进日志或提交）：
+
+```json
+{"model":"Qwen4-35B-A3B","messages":[{"role":"user","content":[{"type":"text","text":"Read the code in the image."},{"type":"image_url","image_url":{"url":"data:image/png;base64,<BASE64>"}}]}]}
+```
+
+0.0.4.0 的模型调用记录是逐次 JSON 文件，**还没有**持久 Token 账本/按模型成本聚合、动态多源路由或运营者聊天工作台；分析页的 Token 面板仍诚实显示为“后续接入”。实测两模型的能力见公开测试与项目验收记录；无图/无工具能力的上游应按其 `/models` 真实声明与错误处理，不应把示例模型的声明外推成所有上游都支持。
+
+### 版本化自更新与节点可观测（0.0.3.0，0.0.4.0延续）
 
 - **Vben 菜单**：概览→分析页/工作台；系统→更新中心；项目→太衍（文档-太衍、Github-太衍）、Vben（文档-Vben、Github-Vben、**关于-Vben**、主题预览等）；关于-太衍(AetherEvolve)。演示→Ant Design Vue 已从菜单隐藏（`hideInMenu`）；旧 `views/dashboard/analytics` 模板数据已替换为真实服务器可观测页。
 - **分析页**：默认轻量模式每5秒（可切Pro 1秒）请求`/api/v1/observability/overview`；CPU/内存/磁盘占用、磁盘读/写速率、网络接收/发送速率来自真实主机采样；Windows用系统性能计数器、Linux读`/proc/diskstats`与`/proc/net/dev`。首次采样或系统权限不可用时I/O速率显示`--`，不伪造。模型路由后的Token用量/占比/调用次数/估算成本面板已预埋，本版显示“后续接入”，不会假装已有模型账本。
@@ -155,7 +206,7 @@ Invoke-RestMethod "$base/api/v1/tasks/$($task.taskId)" -Headers $headers
 - **更新包规范**：完整规则见[发布包与自更新规范](releases/RELEASE_STANDARD.md)。新包顶层 `aether-evolve-X.Y.Z.A/`，推荐含 `aether-release.json`（schemaVersion1）及`lib/aether-X.Y.Z.A.jar`；旧v0.0.0.0/v0.0.1/v0.0.2 zip布局作为legacy core兼容，可被识别/预验。插件库包`kind:"plugin"|"plugin-library"`规范已预埋，0.0.3.0只校验并以501明确提示尚未启用。
 - **更新过程**：整体SHA/清单/路径/大小验证 → 独立JVM临时端口/临时workRoot预验health+version → 预验通过才原子写`<updateRoot>/state.properties`（`active`/`previous`）→ supervisor收到退出码75后拉起新版本。新版本启动失败/超时/健康版本不符，supervisor自动切回`previous`并拉起旧版，已在0.0.3.0端到端验证（升级、重启、手动回退、URL升级、显式降级、启动失败自动回滚）。没有supervisor直接`java -jar`时只写指针并提示需手工重启。
 - **路径/限额**：默认更新根`<workRoot>/.aether/updates`，可用`--aether.update.root=...`配置；zip≤180MiB，jar≤160MiB，只支持`.zip`自更新（`.tar.gz`仍为人工便携包）。URL仅允许http/https、拒绝userinfo、超时/非2xx/截断/清单或jar SHA不符都不切换活动版本。
-- **启动器**：新版发行包`bin/aether-evolve*`改为启动`lib/aether-0.0.3.0-supervisor.jar`（附在fat jar旁边的独立tiny jar，不替代fat jar）；supervisor进程只做版本指针、启动子JVM、health/version确认与自动回退，不处理业务请求。生产系统服务应指向启动脚本/该supervisor，才能获得自动重启/回退；直接`java -jar aether-0.0.3.0.jar`仍可运行核心，但无自动重启。
+- **启动器**：新版发行包`bin/aether-evolve*`改为启动`lib/aether-0.0.4.0-supervisor.jar`（附在fat jar旁边的独立tiny jar，不替代fat jar）；supervisor进程只做版本指针、启动子JVM、health/version确认与自动回退，不处理业务请求。生产系统服务应指向启动脚本/该supervisor，才能获得自动重启/回退；直接`java -jar aether-0.0.4.0.jar`仍可运行核心，但无自动重启。
 
 ## 5. 验证
 
@@ -165,14 +216,14 @@ Invoke-RestMethod "$base/api/v1/tasks/$($task.taskId)" -Headers $headers
 mvn -B -o test
 ```
 
-预期 **27 tests, 0 failures/errors**。`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录以及同库不同版本类加载隔离；DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离；0.0.3新增更新包清单/legacy布局/坏哈希/路径穿越/插件预埋检查，更新状态能力声明、真实可观测指标/刷新档位/Token占位与GitHub Release发现（编译包/仅源码/缓存/错误）。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的第三方 ToolProvider 示例。
+预期 **35 tests, 0 failures/errors**。`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录、`ModelProvider` 单槽插件启用/调用/撤销以及同库不同版本类加载隔离；DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离；更新包清单/legacy布局/坏哈希/路径穿越/插件预埋检查，更新状态能力声明、真实可观测指标/刷新档位/Token占位与GitHub Release发现；0.0.4新增 OpenAI 连接器（发现/视觉/工具/SSE/usage/401归一）与模型 API 集成（明文配置、调用记录、视觉 data URL 脱敏、插件 ModelProvider 命名冲突）。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的第三方 ToolProvider 示例。
 
 ### 打包产物 HTTP 冒烟
 
-先打包好 `target/aether-0.0.3.0.jar`，然后：
+先打包好 `target/aether-0.0.4.0.jar`，然后：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.3.0\http-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.4.0\http-smoke.ps1
 ```
 
 脚本会自己启动该 jar（随机本地端口、临时工作根目录），执行 HTTP 检查并在结束时停止进程、清理临时文件。退出码0表示全部通过。
@@ -180,13 +231,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.3.0\http-smok
 DAG 专项冒烟（菱形并行、运行中改图、杀JVM重启续跑且已确认副作用不重复）：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.3.0\dag-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.4.0\dag-smoke.ps1
 ```
 
 自更新端到端冒烟（Python3.9+；真实supervisor、legacy兼容、坏包拒绝、升级/回退/URL/降级/启动失败自动回滚）：
 
 ```powershell
-python -X utf8 tests\v0.0.3.0\update-smoke.py
+python -X utf8 tests\v0.0.4.0\update-smoke.py
 ```
 
 ### Vben 浏览器烟测
@@ -195,7 +246,7 @@ python -X utf8 tests\v0.0.3.0\update-smoke.py
 
 ```powershell
 pnpm --dir web exec playwright install chromium
-node tests\v0.0.3.0\ui-smoke.cjs http://127.0.0.1:8080
+node tests\v0.0.4.0\ui-smoke.cjs http://127.0.0.1:8080
 ```
 
 如果使用本机 Chrome，可设置环境变量 `AETHER_BROWSER_PATH` 指向 `chrome.exe`。脚本会用真实 Chromium 登录、验证新版菜单层级/演示项隐藏、About完整依赖、真实可观测面板、更新中心控件、健康、上传文件、执行默认脚本、下载并比较内容，最后退出0。可选第三参数为整页截图输出路径。
@@ -211,8 +262,8 @@ Invoke-RestMethod "$base/api/v1/version" -Headers $headers
 
 ## 6. 当前边界与安全限制
 
-- 这是 **0.0.3.0 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。
+- 这是 **0.0.4.0 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。模型源 API key 按当前决定**明文**保存/返回，尚无加密/KMS，请限制 workRoot 访问；`/api/v1/models` 会回显明文 key。
 - `/files` 可读写该进程有权限的任意路径；`/exec` 可执行任意命令/脚本，这是“接管服务器”的能力本身。**只能绑定 `127.0.0.1` 或可信内网**，绝不要把默认示例账号直接暴露到公网；默认密码仅用于开源样板演示，接入真实环境前必须替换。
 - 日志按设计保存完整命令、输出与文件操作信息，可能含敏感内容，应限制工作目录和日志访问权限。
-- 尚未实现模型驱动规划/ReAct、递归式自进化、自主改代码、集群或 MCP 等后续能力；插件宿主只支持 Java 进程内 `ToolProvider`，模型/路由/UI等其余槽位和跨语言插件不在本版。DAG检查点是尽力保存的恢复辅助，不代表外部世界状态绝对一致。
+- 尚未实现模型路由、持久 Token 账本/成本聚合、模型驱动规划/ReAct、运营者聊天工作台、递归式自进化、自主改代码、集群或 MCP 等后续能力；插件宿主只支持 Java 进程内 `ToolProvider` 与 `ModelProvider`，路由/UI等其余槽位和跨语言插件不在本版。DAG检查点是尽力保存的恢复辅助，不代表外部世界状态绝对一致。
 - Vben 管理台修改自 Vben Admin v5.7.0（MIT）。其版权与许可声明保留在源码、`licenses/MIT-Vben.txt`、`THIRD_PARTY_NOTICES.md` 和发行 jar 内。

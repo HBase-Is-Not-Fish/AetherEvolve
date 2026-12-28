@@ -21,4 +21,6 @@ public interface PluginContext {
     ExecutorService executor();
 
     Registration register(ToolProvider provider);
+
+    Registration register(ModelProvider provider);
 }

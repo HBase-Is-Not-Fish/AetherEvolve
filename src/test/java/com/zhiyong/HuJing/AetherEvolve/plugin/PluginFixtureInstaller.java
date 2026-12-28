@@ -41,6 +41,14 @@ final class PluginFixtureInstaller {
     }
 
     static Path install(Path workRoot, String id, String version, Class<?> pluginClass, Map<String, Object> configSchema, List<String> required, List<String> optional) throws Exception {
+        return installWithSlots(workRoot, id, version, pluginClass, List.of("ToolProvider"), configSchema, required, optional);
+    }
+
+    static Path installModelProvider(Path workRoot, String id, String version, Class<?> pluginClass) throws Exception {
+        return installWithSlots(workRoot, id, version, pluginClass, List.of("ModelProvider"), Map.of("type", "object"), List.of(), List.of());
+    }
+
+    private static Path installWithSlots(Path workRoot, String id, String version, Class<?> pluginClass, List<String> slots, Map<String, Object> configSchema, List<String> required, List<String> optional) throws Exception {
         Path versionDir = workRoot.resolve("plugins").resolve(id).resolve(version);
         Path lib = versionDir.resolve("lib");
         Files.createDirectories(lib);
@@ -69,7 +77,7 @@ final class PluginFixtureInstaller {
         manifest.put("apiVersion", "0.1");
         manifest.put("coreRange", ">=0.0.1 <0.1.0");
         manifest.put("entrypoints", Map.of("java", entry));
-        manifest.put("slots", List.of("ToolProvider"));
+        manifest.put("slots", slots);
         manifest.put("configSchema", configSchema);
         manifest.put("license", "Apache-2.0");
         if ((required != null && !required.isEmpty()) || (optional != null && !optional.isEmpty())) {

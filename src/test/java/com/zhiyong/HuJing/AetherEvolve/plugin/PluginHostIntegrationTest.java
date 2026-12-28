@@ -35,6 +35,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 import com.example.fixture.dual.DualConflictPlugin;
 import com.example.fixture.echo.EchoPlugin;
+import com.example.fixture.model.ModelOnlyPlugin;
 import com.example.fixture.other.OtherPlugin;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -452,5 +453,46 @@ class PluginHostIntegrationTest {
         JsonNode body = json(removed.body());
         assertEquals(id, body.path("tombstones").get(body.path("tombstones").size() - 1).path("pluginId").asText());
         assertEquals(404, post("/api/v1/plugins/" + id + "/versions/1.0.0/enable", Map.of()).statusCode());
+    }
+
+    @Test
+    void modelOnlyPluginFillsModelProviderSlotAndIsRevokedOnDisable() throws Exception {
+        String id = "com.example.modelonly";
+        PluginFixtureInstaller.installModelProvider(WORK_ROOT, id, "1.0.0", ModelOnlyPlugin.class);
+        refresh();
+        assertTrue(overviewProvider("fixture.model") == null);
+
+        HttpResponse<String> enabled = enable(id, "1.0.0", null);
+        assertEquals(200, enabled.statusCode(), enabled.body());
+        JsonNode provider = overviewProvider("fixture.model");
+        assertNotNull(provider);
+        assertEquals("Fixture Model", provider.path("displayName").asText());
+        assertEquals(id, provider.path("owner").asText());
+
+        Map<String, Object> chat = new LinkedHashMap<>();
+        chat.put("model", "fixture-model");
+        chat.put("messages", List.of(Map.of("role", "user", "content", "hello")));
+        HttpResponse<String> answer = post("/api/v1/models/chat?provider=fixture.model", chat);
+        assertEquals(200, answer.statusCode(), answer.body());
+        JsonNode result = json(answer.body());
+        assertEquals("fixture.model", result.path("response").path("provider").asText());
+        assertEquals("model:hello", result.path("response").path("choices").get(0).path("content").asText());
+        assertEquals(5L, result.path("usage").path("totalTokens").asLong());
+        JsonNode call = get("/api/v1/model-calls/" + result.path("callId").asText()).path("call");
+        assertEquals("succeeded", call.path("status").asText());
+        assertEquals("plugin", call.path("providerSource").asText());
+
+        assertEquals(200, disable(id).statusCode());
+        assertTrue(overviewProvider("fixture.model") == null);
+        assertEquals(404, post("/api/v1/models/chat?provider=fixture.model", chat).statusCode());
+    }
+
+    private JsonNode overviewProvider(String name) throws Exception {
+        for (JsonNode provider : get("/api/v1/models").path("pluginProviders")) {
+            if (name.equals(provider.path("name").asText())) {
+                return provider;
+            }
+        }
+        return null;
     }
 }

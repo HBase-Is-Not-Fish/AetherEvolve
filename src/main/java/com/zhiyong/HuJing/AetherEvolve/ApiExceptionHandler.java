@@ -20,6 +20,9 @@ public class ApiExceptionHandler {
         error.put("code", exception.code());
         error.put("message", exception.getMessage());
         error.put("retryable", exception.retryable());
+        if (exception.details() != null && !exception.details().isEmpty()) {
+            error.put("details", exception.details());
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", false);
         body.put("error", error);

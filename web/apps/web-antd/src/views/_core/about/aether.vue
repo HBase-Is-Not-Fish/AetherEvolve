@@ -35,7 +35,7 @@ const buildPlugins = [
   <Page title="关于-太衍(AetherEvolve)">
     <template #description>
       <p class="mt-3 text-sm/6 text-foreground">
-                平权智能体节点 · 任务DAG · 版本化自更新 · 节点可观测 · 步步生长。
+                平权智能体节点 · 模型接入基座 · 任务DAG · 版本化自更新 · 节点可观测 · 步步生长。
       </p>
     </template>
 
@@ -48,7 +48,7 @@ const buildPlugins = [
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">当前核心版本</dt>
-              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.3.0</code>（版本化自更新与节点可观测，早期开发验证中）</dd>
+              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.4.0</code>（模型接入基座，早期开发验证中）</dd>
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">作者</dt>
