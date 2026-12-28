@@ -29,18 +29,18 @@ aether-evolve-X.Y.Z.A/
   "schemaVersion": 1,
   "kind": "core",
   "id": "aether-evolve",
-  "version": "0.0.4.0",
-  "title": "太衍 AetherEvolve 0.0.4.0",
+  "version": "0.0.5.0",
+  "title": "太衍 AetherEvolve 0.0.5.0",
   "minUpdaterVersion": "0.0.3.0",
-  "source": { "tag": "v0.0.4.0", "commit": "<40位git commit>" },
+  "source": { "tag": "v0.0.5.0", "commit": "<40位git commit>" },
   "entry": {
-    "jar": "lib/aether-0.0.4.0.jar",
+    "jar": "lib/aether-0.0.5.0.jar",
     "sha256": "<jar的64位小写sha256>",
     "size": 12345678
   },
   "artifacts": [
-    { "path": "lib/aether-0.0.4.0.jar", "role": "executable-jar", "sha256": "<同上>", "size": 12345678 },
-    { "path": "sdk/aether-0.0.4.0-plugin-api-0.1.jar", "role": "sdk", "sha256": "<sha>", "size": 14867 }
+    { "path": "lib/aether-0.0.5.0.jar", "role": "executable-jar", "sha256": "<同上>", "size": 12345678 },
+    { "path": "sdk/aether-0.0.5.0-plugin-api-0.1.jar", "role": "sdk", "sha256": "<sha>", "size": 14867 }
   ],
   "plugins": []
 }

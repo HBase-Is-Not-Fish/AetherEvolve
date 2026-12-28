@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -76,14 +77,19 @@ public class ModelController {
     }
 
     @PostMapping("/models/chat")
-    public Object chat(@RequestBody Map<String, Object> body, @RequestParam(value = "provider", required = false) String provider) {
+    public Object chat(@RequestBody Map<String, Object> body, @RequestParam(value = "provider", required = false) String provider,
+                       @RequestHeader(value = "X-Aether-Task-Id", required = false) String taskId,
+                       @RequestHeader(value = "X-Aether-Session-Id", required = false) String sessionId,
+                       @RequestHeader(value = "X-Aether-Feature", required = false) String feature,
+                       @RequestHeader(value = "X-Aether-Caller", required = false) String caller) {
         if (body == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_INVALID", "request不能为空");
         }
+        ModelAttribution attribution = new ModelAttribution(taskId, sessionId, feature, caller);
         Object streamValue = body.get("stream");
         boolean stream = Boolean.TRUE.equals(streamValue) || "true".equalsIgnoreCase(String.valueOf(streamValue));
         if (!stream) {
-            ModelService.ChatExecution execution = models.chat(body, provider, null, null, null);
+            ModelService.ChatExecution execution = models.chat(body, provider, null, null, null, attribution);
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("ok", true);
             response.put("callId", execution.callId());
@@ -122,7 +128,7 @@ public class ModelController {
                         send(emitter, "tool_call_delta", event);
                     }
                 };
-                ModelService.ChatExecution execution = models.chat(body, provider, listener, token, callId);
+                ModelService.ChatExecution execution = models.chat(body, provider, listener, token, callId, attribution);
                 Map<String, Object> finalEvent = new LinkedHashMap<>();
                 finalEvent.put("callId", callId);
                 finalEvent.put("durationMs", execution.durationMs());

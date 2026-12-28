@@ -1,6 +1,6 @@
 # 太衍插件开放文档
 
-> 状态：v0.3（2026-12-28 同步 0.0.4.0 Java 进程内 ToolProvider 与 ModelProvider 已落地；跨语言/其余槽位仍为规划）
+> 状态：v0.4（2026-12-28 同步 0.0.5.0：Java 进程内 ToolProvider、ModelProvider 与 PricingPolicy 已落地；跨语言/其余槽位仍为规划）
 > 许可：Apache License 2.0（与本仓库代码同一许可）
 > 这是公开标准，不是内部备忘录。任何想给太衍写插件、做主题、做插件市场、出商业增强的人，都可以从这里开始。
 
@@ -13,7 +13,7 @@
 | [PLUGIN_INVENTORY.md](PLUGIN_INVENTORY.md) | **单独插件清单**：哪些接口开放给插件，哪些能力必须留在内核；官方、社区、商业分别能做什么；没装插件时怎么办 |
 | [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md) | **统一接口标准**：插件身份、清单、版本兼容、生命周期、配置、跨语言调用、Token 报告、故障回退、空插件日志与验收 |
 | [PLUGIN_MARKETPLACE.md](PLUGIN_MARKETPLACE.md) | **插件市场规范**：命名空间、索引元数据、发布与升级、多市场、许可与商业标注、兼容与下线 |
-| [JAVA_PLUGIN_GUIDE.md](JAVA_PLUGIN_GUIDE.md) | **0.0.4.0 可用的 Java 进程内 ToolProvider / ModelProvider 开发/使用指南**：SDK、示例、安装/热升级/停用/卸载 API 与限制 |
+| [JAVA_PLUGIN_GUIDE.md](JAVA_PLUGIN_GUIDE.md) | **0.0.5.0 可用的 Java 进程内 ToolProvider / ModelProvider / PricingPolicy 开发/使用指南**：SDK、示例、安装/热升级/停用/卸载 API 与限制 |
 | 本文 | 原则、术语与阅读顺序 |
 
 社区愿意做 Agent、Skill、模型市场，也欢迎；见[开放生态说明](../ecosystem/MARKETS.md)。它们不占官方版本，也不替代插件契约。
@@ -29,4 +29,4 @@
 
 插件有自己的版本，与太衍 `X.Y.Z.A` 分离。插件声明它支持的插件协议版本与核心版本范围；在范围内，一个插件可以服务多个核心版本。新能力先落成公开槽位，再实现官方可选插件或社区插件，不再为每个版本另造一套扩展机制。
 
-标准的完整范围仍在演进；字段和约束以 `PLUGIN_STANDARD.md` 为准。到 `0.0.4.0` 实际落地的是受信任 Java 进程内 `ToolProvider` 与 `ModelProvider`（见[Java plugin guide](JAVA_PLUGIN_GUIDE.md)）；未落地范围不会被宣称为已支持。
+标准的完整范围仍在演进；字段和约束以 `PLUGIN_STANDARD.md` 为准。到 `0.0.5.0` 实际落地的是受信任 Java 进程内 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`（见[Java plugin guide](JAVA_PLUGIN_GUIDE.md)与[计价策略参考插件](../../examples/plugins/pricing-sample/README.md)）；未落地范围不会被宣称为已支持。

@@ -48,6 +48,16 @@ final class PluginFixtureInstaller {
         return installWithSlots(workRoot, id, version, pluginClass, List.of("ModelProvider"), Map.of("type", "object"), List.of(), List.of());
     }
 
+    static Path installPricingPolicy(Path workRoot, String id, String version, Class<?> pluginClass) throws Exception {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("mode", Map.of("type", "string", "enum", List.of("normal", "throw", "slow"), "default", "normal"));
+        properties.put("currency", Map.of("type", "string", "default", ""));
+        properties.put("promptPerMillion", Map.of("type", "number", "minimum", 0, "default", 2.0));
+        properties.put("completionPerMillion", Map.of("type", "number", "minimum", 0, "default", 6.0));
+        return installWithSlots(workRoot, id, version, pluginClass, List.of("PricingPolicy"),
+                Map.of("type", "object", "properties", properties), List.of(), List.of());
+    }
+
     private static Path installWithSlots(Path workRoot, String id, String version, Class<?> pluginClass, List<String> slots, Map<String, Object> configSchema, List<String> required, List<String> optional) throws Exception {
         Path versionDir = workRoot.resolve("plugins").resolve(id).resolve(version);
         Path lib = versionDir.resolve("lib");

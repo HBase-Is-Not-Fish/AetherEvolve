@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import com.sun.management.OperatingSystemMXBean;
 import com.zhiyong.HuJing.AetherEvolve.CoreVersion;
 import com.zhiyong.HuJing.AetherEvolve.WorkRoot;
+import com.zhiyong.HuJing.AetherEvolve.ledger.TokenAnalyticsService;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -39,14 +40,16 @@ public class ObservabilityService {
     private static final Pattern LINUX_BLOCK_DEVICE = Pattern.compile("^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)$");
     private final WorkRoot workRoot;
     private final ObjectMapper mapper;
+    private final TokenAnalyticsService tokenAnalytics;
     private final OperatingSystemMXBean osBean;
     private final Object sampleLock = new Object();
     private IoSnapshot previousIo;
     private long previousSampleNanos;
 
-    public ObservabilityService(WorkRoot workRoot, ObjectMapper mapper) {
+    public ObservabilityService(WorkRoot workRoot, ObjectMapper mapper, TokenAnalyticsService tokenAnalytics) {
         this.workRoot = workRoot;
         this.mapper = mapper;
+        this.tokenAnalytics = tokenAnalytics;
         this.osBean = ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean bean ? bean : null;
     }
 
@@ -109,7 +112,7 @@ public class ObservabilityService {
         networkIo.put("receivedBytesPerSec", rates.networkReceivedBytesPerSec());
         networkIo.put("sentBytesPerSec", rates.networkSentBytesPerSec());
         response.put("networkIo", networkIo);
-        response.put("tokens", tokenPlaceholder());
+        response.put("tokens", tokenAnalytics.overviewTokens());
         response.put("refresh", Map.of("mode", mode, "intervalMs", "pro".equals(mode) ? 1000 : 5000, "lightIntervalMs", 5000, "proIntervalMs", 1000));
         response.put("host", host);
         return response;
@@ -144,20 +147,6 @@ public class ObservabilityService {
             disk.put("error", exception.getClass().getSimpleName());
         }
         return disk;
-    }
-
-    private Map<String, Object> tokenPlaceholder() {
-        Map<String, Object> tokens = new LinkedHashMap<>();
-        tokens.put("available", false);
-        tokens.put("reason", "模型接入基座已在0.0.4.0落地；持久Token账本与模型路由聚合将在0.0.5.0/0.0.6.0接入此面板");
-        tokens.put("totalTokens", 0);
-        tokens.put("promptTokens", 0);
-        tokens.put("completionTokens", 0);
-        tokens.put("requests", 0);
-        tokens.put("estimatedCost", null);
-        tokens.put("currency", null);
-        tokens.put("byModel", new ArrayList<>());
-        return tokens;
     }
 
     private IoSnapshot safeReadIo() {

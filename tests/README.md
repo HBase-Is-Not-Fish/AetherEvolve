@@ -4,7 +4,7 @@
 
 测试样本和断言必须能够合法公开并已完成脱敏。含真实内网数据、未公开评测集或不宜公开的安全样例，不进入这个目录。
 
-当前版本 `0.0.4.0` 的可重复测试见 [`v0.0.4.0/README.md`](v0.0.4.0/README.md)（DAG回归 `dag-smoke.ps1`、自更新端到端 `update-smoke.py`、Vben真实Chrome `ui-smoke.cjs`，以及JUnit中的模型连接器/模型API/插件模型槽位回归）；`v0.0.0.0`、`v0.0.1.0`、`v0.0.2.0`、`v0.0.3.0`目录保留为历史版本验收资料。
+当前版本 `0.0.5.0` 的可重复测试见 [`v0.0.5.0/README.md`](v0.0.5.0/README.md)（DAG回归 `dag-smoke.ps1`、自更新端到端 `update-smoke.py`、Vben真实Chrome `ui-smoke.cjs`，以及JUnit中的模型连接器/模型API、SQLite Token账本持久化、多粒度分析与PricingPolicy回归）；`v0.0.0.0`、`v0.0.1.0`、`v0.0.2.0`、`v0.0.3.0`、`v0.0.4.0`目录保留为历史版本验收资料。
 
 ## 开发测试虚拟机（固定地址）
 

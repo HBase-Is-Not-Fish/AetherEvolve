@@ -68,7 +68,7 @@ class UpdateAndObservabilityIntegrationTest {
     void updateStatusAdvertisesCoreAndReservedPluginKindsWithoutPretendingPluginInstall() throws Exception {
         JsonNode status = get("/api/v1/updates");
         assertTrue(status.path("ok").asBoolean());
-        assertEquals("0.0.4.0", status.path("currentVersion").asText());
+        assertEquals("0.0.5.0", status.path("currentVersion").asText());
         assertFalse(status.path("supervisorMode").asBoolean());
         assertEquals("core", status.path("supportedKinds").get(0).asText());
         assertTrue(status.path("reservedKinds").toString().contains("plugin-library"));
@@ -78,10 +78,10 @@ class UpdateAndObservabilityIntegrationTest {
     }
 
     @Test
-    void observabilityReturnsRealHostMetricsWithAdaptiveModeAndHonestTokenPlaceholder() throws Exception {
+    void observabilityReturnsRealHostMetricsWithAdaptiveModeAndPersistentTokenLedger() throws Exception {
         JsonNode light = get("/api/v1/observability/overview?mode=light");
         assertTrue(light.path("ok").asBoolean());
-        assertEquals("0.0.4.0", light.path("coreVersion").asText());
+        assertEquals("0.0.5.0", light.path("coreVersion").asText());
         assertEquals(5000, light.path("refresh").path("intervalMs").asInt());
         assertNotNull(light.path("memory").path("totalBytes"));
         assertTrue(light.path("memory").path("totalBytes").asLong() > 0);
@@ -90,8 +90,15 @@ class UpdateAndObservabilityIntegrationTest {
         assertTrue(light.path("cpu").has("usagePercent"));
         assertTrue(light.path("diskIo").has("readBytesPerSec"));
         assertTrue(light.path("networkIo").has("receivedBytesPerSec"));
-        assertFalse(light.path("tokens").path("available").asBoolean());
-        assertTrue(light.path("tokens").path("reason").asText().contains("0.0.4.0"));
+        JsonNode tokens = light.path("tokens");
+        assertTrue(tokens.path("available").asBoolean());
+        assertTrue(tokens.path("reason").isNull());
+        assertEquals(0, tokens.path("requests").asInt());
+        assertEquals(0, tokens.path("totalTokens").asInt());
+        assertEquals("USD", tokens.path("currency").asText());
+        assertTrue(tokens.path("byModel").isArray());
+        assertTrue(tokens.path("byModel").isEmpty());
+        assertTrue(tokens.path("pricing").has("tablePolicy"));
         JsonNode pro = get("/api/v1/observability/overview?mode=pro");
         assertEquals(1000, pro.path("refresh").path("intervalMs").asInt());
         assertEquals("pro", pro.path("refresh").path("mode").asText());

@@ -19,12 +19,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.zhiyong.HuJing.AetherEvolve.ApiException;
+import com.zhiyong.HuJing.AetherEvolve.ledger.TokenLedgerStore;
+import com.zhiyong.HuJing.AetherEvolve.ledger.TokenUsageRecord;
 import com.zhiyong.HuJing.AetherEvolve.plugin.CancellationTokenImpl;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.CancellationToken;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProvider;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelRequest;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelResponse;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelStreamListener;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelUsage;
+import com.zhiyong.HuJing.AetherEvolve.pricing.PricingOutcome;
+import com.zhiyong.HuJing.AetherEvolve.pricing.PricingService;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -40,13 +45,18 @@ public class ModelService {
     private final ModelCatalogService catalog;
     private final ModelProviderRegistry pluginProviders;
     private final ModelCallStore store;
+    private final TokenLedgerStore ledger;
+    private final PricingService pricing;
     private final ObjectMapper mapper;
     private final Map<String, CancellationTokenImpl> activeCalls = new ConcurrentHashMap<>();
 
-    public ModelService(ModelCatalogService catalog, ModelProviderRegistry pluginProviders, ModelCallStore store, ObjectMapper mapper) {
+    public ModelService(ModelCatalogService catalog, ModelProviderRegistry pluginProviders, ModelCallStore store,
+                        TokenLedgerStore ledger, PricingService pricing, ObjectMapper mapper) {
         this.catalog = catalog;
         this.pluginProviders = pluginProviders;
         this.store = store;
+        this.ledger = ledger;
+        this.pricing = pricing;
         this.mapper = mapper;
     }
 
@@ -80,17 +90,24 @@ public class ModelService {
         result.put("pluginProviders", pluginProviders.describe());
         result.put("protocols", List.of("openai-completions"));
         result.put("notes", List.of(
-                "0.0.4.0 config is intentionally plaintext for debugging; apiKey is returned/stored as plaintext.",
+                "Model source config is intentionally plaintext for debugging; apiKey is returned/stored as plaintext.",
                 "Basalt Local default sample base URL is the founder's LAN address; a localhost fallback is tried during discovery.",
                 "Third-party SK sources use type=openai-compatible; vendor-specific protocols can register a ModelProvider via plugin API.",
+                "0.0.5.0 persists per-call usage to the core SQLite token ledger; analytics are available at /api/v1/observability/tokens.",
                 "This is the model access foundation; there is no operator chat workbench yet."));
         return result;
     }
 
     public ChatExecution chat(Map<String, Object> rawBody, String providerHint, ModelStreamListener listener, CancellationToken cancellation, String requestedCallId) {
+        return chat(rawBody, providerHint, listener, cancellation, requestedCallId, ModelAttribution.direct());
+    }
+
+    public ChatExecution chat(Map<String, Object> rawBody, String providerHint, ModelStreamListener listener, CancellationToken cancellation,
+                              String requestedCallId, ModelAttribution attribution) {
         if (rawBody == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_INVALID", "request不能为空");
         }
+        ModelAttribution effectiveAttribution = attribution == null ? ModelAttribution.direct() : attribution;
         Map<String, Object> body = new LinkedHashMap<>(rawBody);
         Object providerField = body.remove("provider");
         String explicitProvider = providerHint != null && !providerHint.isBlank() ? providerHint
@@ -136,7 +153,9 @@ public class ModelService {
         CancellationTokenImpl ownToken = cancellation == null ? new CancellationTokenImpl() : cancellation instanceof CancellationTokenImpl impl ? impl : null;
         CancellationToken effectiveToken = cancellation == null ? ownToken : cancellation;
         if (ownToken != null) activeCalls.put(callId, ownToken);
-        String startedAt = Instant.now().toString();
+        Instant started = Instant.now();
+        String startedAt = started.toString();
+        long occurredAtMs = started.toEpochMilli();
         long start = System.nanoTime();
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("callId", callId);
@@ -145,6 +164,7 @@ public class ModelService {
         record.put("model", requestedModel);
         record.put("stream", stream);
         record.put("startedAt", startedAt);
+        record.put("attribution", effectiveAttribution.toMap());
         Map<String, Object> requestForLog = new LinkedHashMap<>();
         requestForLog.put("model", requestedModel);
         requestForLog.put("messages", sanitize(messages, "messages"));
@@ -157,8 +177,9 @@ public class ModelService {
         } catch (Exception exception) {
             log.warn("model.call.record.failed callId={} reason={}", callId, exception.toString());
         }
+        Resolved resolved = null;
         try {
-            Resolved resolved = resolve(explicitProvider, requestedModel);
+            resolved = resolve(explicitProvider, requestedModel);
             record.put("providerId", resolved.providerId());
             record.put("providerSource", resolved.providerSource());
             log.info("model.chat.request callId={} provider={} source={} model={} stream={} request={}",
@@ -173,6 +194,10 @@ public class ModelService {
             record.put("durationMs", durationMs);
             record.put("response", response);
             record.put("usage", response.usage());
+            PricingOutcome pricingOutcome = safePricing(response.usage(), resolved, requestedModel);
+            record.put("pricing", pricingOutcome);
+            recordLedger(callId, occurredAtMs, resolved, requestedModel, stream, "succeeded", response.usage(),
+                    durationMs, null, effectiveAttribution, pricingOutcome, record);
             try {
                 store.save(callId, record);
             } catch (Exception exception) {
@@ -193,6 +218,12 @@ public class ModelService {
             error.put("retryable", normalized.retryable());
             if (normalized.details() != null) error.put("details", normalized.details());
             record.put("error", error);
+            if (resolved != null) {
+                PricingOutcome pricingOutcome = safePricing(null, resolved, requestedModel);
+                record.put("pricing", pricingOutcome);
+                recordLedger(callId, occurredAtMs, resolved, requestedModel, stream, record.get("status").toString(), null,
+                        durationMs, normalized.code(), effectiveAttribution, pricingOutcome, record);
+            }
             try {
                 store.save(callId, record);
             } catch (Exception ignored) {
@@ -202,6 +233,42 @@ public class ModelService {
             throw normalized;
         } finally {
             if (ownToken != null) activeCalls.remove(callId);
+        }
+    }
+
+    private PricingOutcome safePricing(ModelUsage usage, Resolved resolved, String model) {
+        try {
+            return pricing.quote(usage, resolved.providerId(), resolved.providerSource(), model);
+        } catch (Exception exception) {
+            log.warn("model.pricing.failed provider={} model={} reason={}", resolved.providerId(), model, exception.toString());
+            return new PricingOutcome(PricingOutcome.UNPRICED, "none", pricing.currency(), null, null, null, false,
+                    "pricing error: " + exception.getClass().getSimpleName());
+        }
+    }
+
+    private void recordLedger(String callId, long occurredAtMs, Resolved resolved, String model, boolean stream, String status,
+                              ModelUsage usage, long durationMs, String errorCode, ModelAttribution attribution,
+                              PricingOutcome pricingOutcome, Map<String, Object> callRecord) {
+        Long prompt = usage == null ? null : usage.promptTokens();
+        Long completion = usage == null ? null : usage.completionTokens();
+        Long total = usage == null ? null : usage.totalTokens();
+        if (total == null && prompt != null && completion != null) {
+            total = prompt + completion;
+        }
+        TokenUsageRecord ledgerRecord = new TokenUsageRecord(
+                callId, occurredAtMs, Instant.now().toEpochMilli(), durationMs,
+                resolved.providerId(), resolved.providerSource(), model, attribution.feature(), attribution.taskId(),
+                attribution.sessionId(), attribution.caller(), stream, status, errorCode,
+                prompt, completion, total,
+                usage == null ? null : usage.cachedPromptTokens(),
+                usage == null ? null : usage.reasoningTokens(),
+                pricingOutcome, "live");
+        try {
+            boolean inserted = ledger.record(ledgerRecord);
+            callRecord.put("tokenLedgerRecorded", inserted);
+        } catch (Exception exception) {
+            callRecord.put("tokenLedgerRecorded", false);
+            log.warn("model.token_ledger.failed callId={} reason={}", callId, exception.toString());
         }
     }
 

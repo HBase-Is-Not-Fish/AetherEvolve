@@ -302,7 +302,7 @@ onBeforeUnmount(() => { unmounted = true; });
       <div class="rounded-xl border border-border bg-card p-5">
         <h3 class="font-medium text-foreground">在线下载更新包</h3>
         <p class="mt-1 text-xs text-muted-foreground">填写 GitHub Release 资产或自建 CDN 上的 .zip 直链；后缀/元数据规范见 docs/releases/RELEASE_STANDARD.md。</p>
-        <input v-model="url" class="mt-4 h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary" placeholder="https://github.com/.../releases/download/v0.0.4.0/aether-evolve-0.0.4.0.zip" :disabled="busy" />
+            <input v-model="url" class="mt-4 h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary" placeholder="https://github.com/.../releases/download/v0.0.5.0/aether-evolve-0.0.5.0.zip" :disabled="busy" />
         <button class="mt-3 h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" :disabled="busy" @click="installByUrl">下载 → 校验 → 预验{{ activateNow ? ' → 切换' : ' → 暂存' }}</button>
       </div>
 

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -37,6 +38,10 @@ import com.example.fixture.dual.DualConflictPlugin;
 import com.example.fixture.echo.EchoPlugin;
 import com.example.fixture.model.ModelOnlyPlugin;
 import com.example.fixture.other.OtherPlugin;
+import com.example.fixture.pricing.PricingOnlyPlugin;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelUsage;
+import com.zhiyong.HuJing.AetherEvolve.pricing.PricingOutcome;
+import com.zhiyong.HuJing.AetherEvolve.pricing.PricingService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -54,6 +59,8 @@ class PluginHostIntegrationTest {
 
     @Value("${local.server.port}")
     private int port;
+    @Autowired
+    private PricingService pricing;
     private String token;
 
     private static Path createWorkRoot() {
@@ -481,10 +488,96 @@ class PluginHostIntegrationTest {
         JsonNode call = get("/api/v1/model-calls/" + result.path("callId").asText()).path("call");
         assertEquals("succeeded", call.path("status").asText());
         assertEquals("plugin", call.path("providerSource").asText());
+        JsonNode ledger = get("/api/v1/observability/tokens?granularity=total&providerId=fixture.model&model=fixture-model");
+        assertEquals(1, ledger.path("summary").path("requests").asInt());
+        assertEquals(5, ledger.path("summary").path("totalTokens").asInt());
+        assertEquals(1, ledger.path("summary").path("unpricedRequests").asInt());
+        assertEquals("fixture.model", ledger.path("models").get(0).path("providerId").asText());
+        assertEquals("fixture-model", ledger.path("models").get(0).path("label").asText());
+        assertEquals("plugin", ledger.path("models").get(0).path("providerSource").asText());
 
         assertEquals(200, disable(id).statusCode());
         assertTrue(overviewProvider("fixture.model") == null);
         assertEquals(404, post("/api/v1/models/chat?provider=fixture.model", chat).statusCode());
+    }
+
+    @Test
+    void pricingPolicySlotIsExclusiveQuotesAndFallsBackToBuiltinTable() throws Exception {
+        String first = "com.example.pricing.first";
+        String second = "com.example.pricing.second";
+        PluginFixtureInstaller.installPricingPolicy(WORK_ROOT, first, "1.0.0", PricingOnlyPlugin.class);
+        refresh();
+        HttpResponse<String> enabled = enable(first, "1.0.0", Map.of("promptPerMillion", 2.0, "completionPerMillion", 6.0));
+        assertEquals(200, enabled.statusCode(), enabled.body());
+
+        JsonNode active = get("/api/v1/pricing").path("activePluginPolicy");
+        assertFalse(active.isNull());
+        assertEquals(first, active.path("owner").asText());
+        assertEquals("fixture.flat-pricing", active.path("name").asText());
+        assertEquals("plugin:" + first + "@1.0.0:fixture.flat-pricing", active.path("source").asText());
+
+        ModelUsage usage = new ModelUsage(1_000_000L, 500_000L, 1_500_000L, 0L, 0L);
+        PricingOutcome quoted = pricing.quote(usage, "dynamic-provider", "config", "dynamic-model");
+        assertEquals("priced", quoted.status());
+        assertFalse(quoted.fallback());
+        assertTrue(quoted.policy().startsWith("plugin:" + first + "@1.0.0:"));
+        assertEquals(2.0, quoted.promptCost(), 1e-9);
+        assertEquals(3.0, quoted.completionCost(), 1e-9);
+        assertEquals(5.0, quoted.totalCost(), 1e-9);
+        assertEquals(200, enable(first, "1.0.0", Map.of("mode", "throw")).statusCode());
+        PricingOutcome hotFallback = pricing.quote(usage, "dynamic-provider", "config", "dynamic-model");
+        assertTrue(hotFallback.fallback(), "same-version hot config should turn the pricing plugin into fallback mode");
+        assertTrue(hotFallback.note().contains("fixture pricing failure"), hotFallback.note());
+        assertEquals(200, enable(first, "1.0.0", Map.of("mode", "normal")).statusCode());
+
+        PluginFixtureInstaller.installPricingPolicy(WORK_ROOT, second, "1.0.0", PricingOnlyPlugin.class);
+        refresh();
+        HttpResponse<String> conflict = enable(second, "1.0.0", Map.of());
+        assertEquals(409, conflict.statusCode(), conflict.body());
+        assertEquals(first, get("/api/v1/pricing").path("activePluginPolicy").path("owner").asText());
+        assertEquals("PRICING_POLICY_OCCUPIED", json(conflict.body()).path("error").path("code").asText());
+
+        assertEquals(200, disable(first).statusCode());
+        assertTrue(get("/api/v1/pricing").path("activePluginPolicy").isNull());
+        PricingOutcome builtin = pricing.quote(usage, "basalt-local", "config", "any-model");
+        assertEquals("priced", builtin.status());
+        assertEquals("builtin:price-table", builtin.policy());
+        assertEquals(0.0, builtin.totalCost(), 1e-9);
+        PricingOutcome unpriced = pricing.quote(usage, "unknown-provider", "config", "any-model");
+        assertEquals("unpriced", unpriced.status());
+        assertTrue(unpriced.totalCost() == null);
+    }
+
+    @Test
+    void pricingPluginFailureTimeoutAndCurrencyMismatchFallBackWithoutBreakingQuotes() throws Exception {
+        ModelUsage usage = new ModelUsage(2_000_000L, 1_000_000L, 3_000_000L, 0L, 0L);
+        for (String mode : List.of("throw", "slow")) {
+            String id = "com.example.pricing." + mode;
+            PluginFixtureInstaller.installPricingPolicy(WORK_ROOT, id, "1.0.0", PricingOnlyPlugin.class);
+            refresh();
+            assertEquals(200, enable(id, "1.0.0", Map.of("mode", mode)).statusCode());
+            long started = System.nanoTime();
+            PricingOutcome outcome = pricing.quote(usage, "basalt-local", "config", "failure-model");
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+            assertTrue(outcome.fallback(), mode);
+            assertEquals("priced", outcome.status(), mode);
+            assertEquals("builtin:price-table", outcome.policy(), mode);
+            assertTrue(outcome.note().contains("plugin fallback"), outcome.note());
+            if ("slow".equals(mode)) {
+                assertTrue(elapsedMs >= 1400, "timeout should take about 1500ms but was " + elapsedMs);
+            }
+            assertEquals(200, disable(id).statusCode());
+        }
+
+        String mismatch = "com.example.pricing.currency";
+        PluginFixtureInstaller.installPricingPolicy(WORK_ROOT, mismatch, "1.0.0", PricingOnlyPlugin.class);
+        refresh();
+        assertEquals(200, enable(mismatch, "1.0.0", Map.of("currency", "EUR")).statusCode());
+        PricingOutcome outcome = pricing.quote(usage, "basalt-local", "config", "currency-model");
+        assertTrue(outcome.fallback());
+        assertEquals("USD", outcome.currency());
+        assertTrue(outcome.note().contains("plugin currency EUR != host currency USD"), outcome.note());
+        assertEquals(200, disable(mismatch).statusCode());
     }
 
     private JsonNode overviewProvider(String name) throws Exception {

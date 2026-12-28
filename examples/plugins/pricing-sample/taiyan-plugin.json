@@ -1,0 +1,42 @@
+{
+  "manifestVersion": 1,
+  "id": "org.example.pricing-sample",
+  "name": "Flat Pricing Sample",
+  "version": "1.0.0",
+  "apiVersion": "0.1",
+  "coreRange": ">=0.0.5.0 <0.1.0",
+  "entrypoints": {
+    "java": {
+      "kind": "in-process",
+      "mainClass": "org.example.pricing.FlatPricingPlugin"
+    }
+  },
+  "slots": [
+    "PricingPolicy"
+  ],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "throw"
+        ],
+        "default": "normal",
+        "description": "throw demonstrates failure fallback to the built-in price table"
+      },
+      "promptPerMillion": {
+        "type": "number",
+        "minimum": 0,
+        "default": 0.5
+      },
+      "completionPerMillion": {
+        "type": "number",
+        "minimum": 0,
+        "default": 1.5
+      }
+    }
+  },
+  "license": "Apache-2.0"
+}

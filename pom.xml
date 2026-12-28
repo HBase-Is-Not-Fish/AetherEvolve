@@ -9,10 +9,10 @@
   </parent>
   <groupId>com.zhiyong.HuJing</groupId>
   <artifactId>AetherEvolve</artifactId>
-  <version>0.0.4.0</version>
+  <version>0.0.5.0</version>
   <packaging>jar</packaging>
   <name>AetherEvolve</name>
-  <description>太衍 AetherEvolve 模型接入基座</description>
+  <description>太衍 AetherEvolve 极简 Token 记录与计价策略</description>
   <properties>
     <java.version>25</java.version>
     <maven.compiler.release>25</maven.compiler.release>
@@ -34,7 +34,7 @@
     </dependency>
   </dependencies>
   <build>
-    <finalName>aether-0.0.4.0</finalName>
+    <finalName>aether-0.0.5.0</finalName>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

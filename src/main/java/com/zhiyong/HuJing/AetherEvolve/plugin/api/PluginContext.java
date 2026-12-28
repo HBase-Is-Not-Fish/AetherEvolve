@@ -23,4 +23,6 @@ public interface PluginContext {
     Registration register(ToolProvider provider);
 
     Registration register(ModelProvider provider);
+
+    Registration register(PricingPolicy provider);
 }

@@ -19,7 +19,7 @@ import com.zhiyong.HuJing.AetherEvolve.WorkRoot;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Plain JSON per-call model records (request summary + normalized response + usage). 0.0.5 will layer the token ledger on top.
+ * Plain JSON per-call model records (request summary + normalized response + usage). 0.0.5 layers the core token ledger on top.
  *
  * @Author 虎鲸不是鱼
  * @Date 2026-12-28
@@ -92,7 +92,7 @@ public class ModelCallStore {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> value = mapper.readValue(Files.readString(file), Map.class);
                     Map<String, Object> summary = new LinkedHashMap<>();
-                    for (String key : List.of("callId", "status", "providerId", "providerSource", "model", "stream", "startedAt", "endedAt", "durationMs", "usage", "error")) {
+                    for (String key : List.of("callId", "status", "providerId", "providerSource", "model", "stream", "startedAt", "endedAt", "durationMs", "usage", "attribution", "pricing", "tokenLedgerRecorded", "error")) {
                         if (value.containsKey(key)) summary.put(key, value.get(key));
                     }
                     result.add(summary);

@@ -3,7 +3,7 @@ package com.zhiyong.HuJing.AetherEvolve.model;
 import java.util.List;
 
 /**
- * Early 0.0.4.0 model source config. API keys are intentionally plaintext for debugging per founder direction.
+ * Early model source config. API keys are intentionally plaintext for debugging per founder direction.
  *
  * @Author 虎鲸不是鱼
  * @Date 2026-12-28

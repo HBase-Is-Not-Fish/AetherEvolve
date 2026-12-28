@@ -8,8 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -19,6 +23,9 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +42,7 @@ import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProviderDescriptor;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelRequest;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelResponse;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelStreamListener;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.CancellationToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -126,8 +134,13 @@ class ModelApiIntegrationTest {
     }
 
     private HttpResponse<String> send(String method, String path, Object body) throws Exception {
+        return sendWithHeaders(method, path, body, Map.of());
+    }
+
+    private HttpResponse<String> sendWithHeaders(String method, String path, Object body, Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).header("Content-Type", "application/json");
         if (token != null) builder.header("Authorization", "Bearer " + token);
+        headers.forEach(builder::header);
         builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body)));
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -260,6 +273,16 @@ class ModelApiIntegrationTest {
             }
         }
         assertTrue(failedRecordFound);
+        JsonNode failedLedger = MAPPER.readTree(send("GET",
+                "/api/v1/observability/tokens?granularity=total&providerId=err-src&model=error-model", null).body());
+        JsonNode failedSummary = failedLedger.path("summary");
+        assertEquals(1, failedSummary.path("requests").asInt());
+        assertEquals(1, failedSummary.path("failed").asInt());
+        assertEquals(1, failedSummary.path("usageUnknownRequests").asInt());
+        assertTrue(failedSummary.path("totalTokens").isNull(), "failed call without usage must not be recorded as zero tokens");
+        assertTrue(failedSummary.path("estimatedCost").isNull(), "usage-missing call must not have a fabricated zero cost");
+        assertEquals(1, failedSummary.path("unpricedRequests").asInt());
+        assertEquals("error-model", failedLedger.path("models").get(0).path("label").asText());
 
         ModelProvider plugin = new ModelProvider() {
             @Override public ModelProviderDescriptor descriptor() { return new ModelProviderDescriptor("vendor.stub", "Vendor Stub", "vendor-specific", "test slot"); }
@@ -271,5 +294,181 @@ class ModelApiIntegrationTest {
         assertThrows(IllegalArgumentException.class, () -> registry.activateGeneration("other.plugin", "gen-2", List.of(plugin)));
         registry.removeOwner("test.plugin");
         assertNull(registry.find("vendor.stub"));
+    }
+
+    @Test
+    void tokenLedgerRecordsAttributionPriceSnapshotAndDynamicAnalytics() throws Exception {
+        Map<String, Object> config = Map.of("id", "ledger-src", "displayName", "Ledger Stub", "type", "openai-compatible",
+                "baseUrl", "http://127.0.0.1:" + STUB.getAddress().getPort() + "/v1", "apiKey", "sk-ledger", "timeoutMs", 5000);
+        assertEquals(200, send("POST", "/api/v1/models/providers", config).statusCode());
+        Map<String, Object> price = new LinkedHashMap<>();
+        price.put("currency", "USD");
+        price.put("rules", List.of(
+                Map.of("providerId", "basalt-local", "modelPattern", "*", "promptPerMillion", 0.0, "completionPerMillion", 0.0),
+                Map.of("providerId", "ledger-src", "modelPattern", "stub-*", "promptPerMillion", 2.0, "completionPerMillion", 6.0,
+                        "note", "junit ledger rate")));
+        HttpResponse<String> pricingUpdate = sendWithHeaders("PUT", "/api/v1/pricing", price, Map.of());
+        assertEquals(200, pricingUpdate.statusCode(), pricingUpdate.body());
+        assertEquals("USD", MAPPER.readTree(pricingUpdate.body()).path("currency").asText());
+
+        String taskId = "task-" + UUID.randomUUID();
+        String sessionId = "session-" + UUID.randomUUID();
+        Map<String, Object> chat = new LinkedHashMap<>();
+        chat.put("model", "stub-vision");
+        chat.put("messages", List.of(Map.of("role", "user", "content", "ledger check")));
+        HttpResponse<String> answer = sendWithHeaders("POST", "/api/v1/models/chat?provider=ledger-src", chat, Map.of(
+                "X-Aether-Task-Id", taskId,
+                "X-Aether-Session-Id", sessionId,
+                "X-Aether-Feature", "junit-feature",
+                "X-Aether-Caller", "junit-caller"));
+        assertEquals(200, answer.statusCode(), answer.body());
+        JsonNode result = MAPPER.readTree(answer.body());
+        String callId = result.path("callId").asText();
+
+        JsonNode call = MAPPER.readTree(send("GET", "/api/v1/model-calls/" + callId, null).body()).path("call");
+        assertEquals(taskId, call.path("attribution").path("taskId").asText());
+        assertEquals(sessionId, call.path("attribution").path("sessionId").asText());
+        assertEquals("junit-feature", call.path("attribution").path("feature").asText());
+        assertEquals("junit-caller", call.path("attribution").path("caller").asText());
+        assertEquals("priced", call.path("pricing").path("status").asText());
+        assertEquals("builtin:price-table", call.path("pricing").path("policy").asText());
+        assertEquals("USD", call.path("pricing").path("currency").asText());
+        assertEquals(0.000032, call.path("pricing").path("totalCost").asDouble(), 1e-12);
+        assertTrue(call.path("tokenLedgerRecorded").asBoolean());
+
+        String query = "/api/v1/observability/tokens?granularity=total&taskId=" + URLEncoder.encode(taskId, StandardCharsets.UTF_8)
+                + "&sessionId=" + URLEncoder.encode(sessionId, StandardCharsets.UTF_8)
+                + "&feature=junit-feature&caller=junit-caller&model=stub-vision";
+        JsonNode tokens = MAPPER.readTree(send("GET", query, null).body());
+        assertTrue(tokens.path("available").asBoolean());
+        assertEquals("total", tokens.path("granularity").asText());
+        assertEquals("USD", tokens.path("currency").asText());
+        JsonNode summary = tokens.path("summary");
+        assertEquals(1, summary.path("requests").asInt());
+        assertEquals(1, summary.path("succeeded").asInt());
+        assertEquals(0, summary.path("failed").asInt());
+        assertEquals(10, summary.path("promptTokens").asInt());
+        assertEquals(2, summary.path("completionTokens").asInt());
+        assertEquals(12, summary.path("totalTokens").asInt());
+        assertEquals(1, summary.path("pricedRequests").asInt());
+        assertEquals(0, summary.path("unpricedRequests").asInt());
+        assertEquals(0.000032, summary.path("estimatedCost").asDouble(), 1e-12);
+        assertEquals("stub-vision", tokens.path("models").get(0).path("label").asText());
+        assertEquals("ledger-src", tokens.path("models").get(0).path("providerId").asText());
+        assertEquals(12, tokens.path("models").get(0).path("totalTokens").get(0).asInt());
+        assertEquals("stub-vision", tokens.path("byModel").get(0).path("label").asText());
+        assertEquals(taskId, tokens.path("byTask").get(0).path("taskId").asText());
+        assertEquals(sessionId, tokens.path("bySession").get(0).path("sessionId").asText());
+        assertEquals("junit-feature", tokens.path("byFeature").get(0).path("feature").asText());
+        assertEquals("junit-caller", tokens.path("byCaller").get(0).path("caller").asText());
+        assertEquals("builtin:price-table", tokens.path("pricing").path("tablePolicy").path("name").asText());
+
+        HttpResponse<String> badGrain = send("GET", "/api/v1/observability/tokens?granularity=century", null);
+        assertEquals(400, badGrain.statusCode(), badGrain.body());
+        assertEquals("TOKEN_GRANULARITY_INVALID", MAPPER.readTree(badGrain.body()).path("error").path("code").asText());
+
+        Map<String, Object> changed = new LinkedHashMap<>();
+        changed.put("currency", "USD");
+        changed.put("rules", List.of(
+                Map.of("providerId", "basalt-local", "modelPattern", "*", "promptPerMillion", 0.0, "completionPerMillion", 0.0),
+                Map.of("providerId", "ledger-src", "modelPattern", "stub-*", "promptPerMillion", 20.0, "completionPerMillion", 60.0,
+                        "note", "changed after the call")));
+        HttpResponse<String> changedPricing = sendWithHeaders("PUT", "/api/v1/pricing", changed, Map.of());
+        assertEquals(200, changedPricing.statusCode(), changedPricing.body());
+        JsonNode historical = MAPPER.readTree(send("GET", query, null).body());
+        assertEquals(0.000032, historical.path("summary").path("estimatedCost").asDouble(), 1e-12);
+        JsonNode historicalCall = MAPPER.readTree(send("GET", "/api/v1/model-calls/" + callId, null).body()).path("call");
+        assertEquals(0.000032, historicalCall.path("pricing").path("totalCost").asDouble(), 1e-12);
+        assertEquals("junit ledger rate", historicalCall.path("pricing").path("note").asText());
+    }
+
+    @Test
+    void canceledStreamingModelCallIsRecordedAsCanceledWithUnknownUsage() throws Exception {
+        ModelProvider slow = new ModelProvider() {
+            @Override
+            public ModelProviderDescriptor descriptor() {
+                return new ModelProviderDescriptor("slow-cancel", "Slow Cancel", "openai-completions", "cancellation ledger fixture");
+            }
+
+            @Override
+            public ModelResponse invoke(ModelRequest request, ModelStreamListener listener, CancellationToken cancellation) {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (System.nanoTime() < deadline) {
+                    cancellation.throwIfCancelled();
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        cancellation.throwIfCancelled();
+                        throw new CancellationException("slow fixture interrupted");
+                    }
+                }
+                throw new CancellationException("slow fixture deadline");
+            }
+        };
+        registry.activateGeneration("test.cancel", "gen-cancel", List.of(slow));
+        try {
+            Map<String, Object> chat = new LinkedHashMap<>();
+            chat.put("model", "slow-model");
+            chat.put("messages", List.of(Map.of("role", "user", "content", "cancel me")));
+            chat.put("stream", true);
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/models/chat?provider=slow-cancel"))
+                    .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                    .header("X-Aether-Feature", "cancel-fixture")
+                    .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(chat))).build();
+            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            assertEquals(200, response.statusCode());
+            List<String> events = new java.util.ArrayList<>();
+            String event = null;
+            String callId = null;
+            String errorCode = null;
+            boolean cancelAccepted = false;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.startsWith("event:")) {
+                        event = line.substring(6).trim();
+                    } else if (line.startsWith("data:") && event != null) {
+                        JsonNode data = MAPPER.readTree(line.substring(5).trim());
+                        events.add(event);
+                        if ("start".equals(event)) {
+                            callId = data.path("callId").asText();
+                            HttpResponse<String> canceled = send("POST", "/api/v1/model-calls/" + callId + "/cancel", null);
+                            assertEquals(200, canceled.statusCode(), canceled.body());
+                            cancelAccepted = MAPPER.readTree(canceled.body()).path("canceled").asBoolean();
+                        } else if ("error".equals(event)) {
+                            errorCode = data.path("code").asText();
+                        }
+                    }
+                }
+            }
+            assertNotNull(callId);
+            assertTrue(cancelAccepted);
+            assertTrue(events.contains("start"));
+            assertTrue(events.contains("error"));
+            assertEquals("MODEL_CANCELED", errorCode);
+
+            JsonNode call = MAPPER.readTree(send("GET", "/api/v1/model-calls/" + callId, null).body()).path("call");
+            assertEquals("canceled", call.path("status").asText());
+            assertEquals("MODEL_CANCELED", call.path("error").path("code").asText());
+            assertEquals("cancel-fixture", call.path("attribution").path("feature").asText());
+            assertTrue(call.path("tokenLedgerRecorded").asBoolean());
+            assertEquals("usage_missing", call.path("pricing").path("status").asText());
+
+            JsonNode ledger = MAPPER.readTree(send("GET",
+                    "/api/v1/observability/tokens?granularity=total&providerId=slow-cancel&model=slow-model", null).body());
+            JsonNode summary = ledger.path("summary");
+            assertEquals(1, summary.path("requests").asInt());
+            assertEquals(1, summary.path("canceled").asInt());
+            assertEquals(0, summary.path("succeeded").asInt());
+            assertEquals(0, summary.path("failed").asInt());
+            assertEquals(1, summary.path("usageUnknownRequests").asInt());
+            assertTrue(summary.path("totalTokens").isNull());
+            assertTrue(summary.path("estimatedCost").isNull());
+            assertEquals(1, summary.path("unpricedRequests").asInt());
+            assertEquals("slow-model", ledger.path("models").get(0).path("label").asText());
+        } finally {
+            registry.removeOwner("test.cancel");
+        }
     }
 }

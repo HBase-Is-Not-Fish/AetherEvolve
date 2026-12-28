@@ -31,7 +31,8 @@ record PluginManifest(
         Map<String, Object> configSchema,
         Set<String> declaredSlots,
         Set<String> declaredToolKeys,
-        Set<String> declaredModelKeys) {
+        Set<String> declaredModelKeys,
+        Set<String> declaredPricingKeys) {
     private static final Pattern ID = Pattern.compile("^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$");
     private static final Pattern SEMVER = Pattern.compile("^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$");
     private static final Pattern BOUND = Pattern.compile("(>=|<=|>|<)\\s*(\\d+(?:\\.\\d+){1,3})");
@@ -87,6 +88,7 @@ record PluginManifest(
         Set<String> declaredSlots = new LinkedHashSet<>();
         Set<String> declaredToolKeys = new LinkedHashSet<>();
         Set<String> declaredModelKeys = new LinkedHashSet<>();
+        Set<String> declaredPricingKeys = new LinkedHashSet<>();
         boolean sawKeys = false;
         for (JsonNode slotNode : slots) {
             String slot;
@@ -114,7 +116,7 @@ record PluginManifest(
             } else {
                 throw new IllegalArgumentException("slot declaration must be string or object");
             }
-            if (!"ToolProvider".equals(slot) && !"ModelProvider".equals(slot)) {
+            if (!"ToolProvider".equals(slot) && !"ModelProvider".equals(slot) && !"PricingPolicy".equals(slot)) {
                 throw new IllegalArgumentException("unsupported slot: " + slot);
             }
             declaredSlots.add(slot);
@@ -123,13 +125,15 @@ record PluginManifest(
                 for (JsonNode key : keys) {
                     if ("ToolProvider".equals(slot)) {
                         declaredToolKeys.add(key.asString());
-                    } else {
+                    } else if ("ModelProvider".equals(slot)) {
                         declaredModelKeys.add(key.asString());
+                    } else {
+                        declaredPricingKeys.add(key.asString());
                     }
                 }
             }
         }
-        if (sawKeys && declaredToolKeys.isEmpty() && declaredModelKeys.isEmpty()) {
+        if (sawKeys && declaredToolKeys.isEmpty() && declaredModelKeys.isEmpty() && declaredPricingKeys.isEmpty()) {
             throw new IllegalArgumentException("slot keys cannot be empty when declared");
         }
         List<String> required = dependencies(root, "required", mapper);
@@ -142,7 +146,8 @@ record PluginManifest(
         return new PluginManifest(1, id, name, version, apiVersion, coreRange, mainClass, license,
                 required, optional, configSchema, Set.copyOf(declaredSlots),
                 sawKeys && !declaredToolKeys.isEmpty() ? Set.copyOf(declaredToolKeys) : null,
-                sawKeys && !declaredModelKeys.isEmpty() ? Set.copyOf(declaredModelKeys) : null);
+                sawKeys && !declaredModelKeys.isEmpty() ? Set.copyOf(declaredModelKeys) : null,
+                sawKeys && !declaredPricingKeys.isEmpty() ? Set.copyOf(declaredPricingKeys) : null);
     }
 
     private static String requiredText(JsonNode root, String field) {

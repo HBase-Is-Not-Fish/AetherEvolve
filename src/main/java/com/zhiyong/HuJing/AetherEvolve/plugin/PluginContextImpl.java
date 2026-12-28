@@ -17,6 +17,7 @@ import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginContext;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.PluginLogger;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.Registration;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProvider;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.PricingPolicy;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolProvider;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReport;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.UsageReporter;
@@ -34,11 +35,13 @@ final class PluginContextImpl implements PluginContext {
     private final UsageReporter usage;
     private final List<RegistrationImpl> registrations = new CopyOnWriteArrayList<>();
     private final List<ModelRegistrationImpl> modelRegistrations = new CopyOnWriteArrayList<>();
+    private final List<PricingRegistrationImpl> pricingRegistrations = new CopyOnWriteArrayList<>();
     private volatile Map<String, Object> config;
     private volatile boolean revoked;
     private volatile boolean committed;
     private volatile Consumer<ToolProvider> onLateClose;
     private volatile Consumer<ModelProvider> onLateModelClose;
+    private volatile Consumer<PricingPolicy> onLatePricingClose;
 
     PluginContextImpl(String pluginId, String pluginVersion, Map<String, Object> config) {
         this.pluginId = pluginId;
@@ -135,6 +138,25 @@ final class PluginContextImpl implements PluginContext {
         return registration;
     }
 
+    @Override
+    public Registration register(PricingPolicy provider) {
+        if (revoked) {
+            throw new IllegalStateException("plugin context revoked");
+        }
+        if (provider == null) {
+            throw new IllegalArgumentException("pricing policy is null");
+        }
+        if (committed) {
+            throw new IllegalStateException("late registration requires explicit host support");
+        }
+        if (provider.descriptor() == null) {
+            throw new IllegalArgumentException("pricing policy descriptor is null");
+        }
+        PricingRegistrationImpl registration = new PricingRegistrationImpl(provider);
+        pricingRegistrations.add(registration);
+        return registration;
+    }
+
     List<ToolProvider> activeProviders() {
         List<ToolProvider> result = new ArrayList<>();
         for (RegistrationImpl registration : registrations) {
@@ -155,9 +177,20 @@ final class PluginContextImpl implements PluginContext {
         return List.copyOf(result);
     }
 
-    void commit(Consumer<ToolProvider> onLateClose, Consumer<ModelProvider> onLateModelClose) {
+    List<PricingPolicy> activePricingPolicies() {
+        List<PricingPolicy> result = new ArrayList<>();
+        for (PricingRegistrationImpl registration : pricingRegistrations) {
+            if (registration.active.get()) {
+                result.add(registration.provider);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    void commit(Consumer<ToolProvider> onLateClose, Consumer<ModelProvider> onLateModelClose, Consumer<PricingPolicy> onLatePricingClose) {
         this.onLateClose = onLateClose;
         this.onLateModelClose = onLateModelClose;
+        this.onLatePricingClose = onLatePricingClose;
         this.committed = true;
     }
 
@@ -202,6 +235,22 @@ final class PluginContextImpl implements PluginContext {
         public void close() {
             if (active.compareAndSet(true, false) && committed && onLateModelClose != null) {
                 onLateModelClose.accept(provider);
+            }
+        }
+    }
+
+    private final class PricingRegistrationImpl implements Registration {
+        private final PricingPolicy provider;
+        private final AtomicBoolean active = new AtomicBoolean(true);
+
+        private PricingRegistrationImpl(PricingPolicy provider) {
+            this.provider = provider;
+        }
+
+        @Override
+        public void close() {
+            if (active.compareAndSet(true, false) && committed && onLatePricingClose != null) {
+                onLatePricingClose.accept(provider);
             }
         }
     }
