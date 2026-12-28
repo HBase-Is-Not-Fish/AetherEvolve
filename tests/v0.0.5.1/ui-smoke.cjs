@@ -34,7 +34,7 @@ async function waitForBodyText(page, text, timeout = 15000) {
     browser = await playwright.chromium.launch({
       headless: true,
       ...(executablePath ? { executablePath } : {}),
-      args: ['--no-sandbox'],
+      args: ['--no-sandbox', '--no-proxy-server'],
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
