@@ -76,6 +76,11 @@ public class ModelController {
         return catalog.discover(id, refresh);
     }
 
+    @PutMapping("/models/providers/{id}/model-preferences")
+    public Map<String, Object> updateModelPreference(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        return catalog.updateModelPreference(id, body);
+    }
+
     @PostMapping("/models/chat")
     public Object chat(@RequestBody Map<String, Object> body, @RequestParam(value = "provider", required = false) String provider,
                        @RequestHeader(value = "X-Aether-Task-Id", required = false) String taskId,

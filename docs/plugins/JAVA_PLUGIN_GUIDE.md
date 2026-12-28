@@ -1,6 +1,6 @@
-# Java 进程内插件开发与使用（0.0.5.1）
+# Java 进程内插件开发与使用（0.0.5.2）
 
-> 适用核心：`0.0.5.1` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
+> 适用核心：`0.0.5.2` ｜ 插件 API：`0.1` ｜ 许可：Apache License 2.0
 > 本版实现受信任的 **Java 进程内 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`** 插件。完整公共契约见 [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md)；字段未来兼容按 `apiVersion` 管理。
 
 ## 1. 本版能做什么
@@ -13,7 +13,7 @@
 - 通过 `PricingPolicy` 槽位替换费用估算算法；同一时刻只允许一个 active 计价插件，内置持久价目表始终作为故障回退；
 - 无插件或全部插件坏掉时，核心文件/命令/健康 API、以及内置工具照常工作。
 
-**不在 0.0.5.1**：进程外/跨语言插件、MCP、除 `ToolProvider`/`ModelProvider`/`PricingPolicy` 外的槽位、UI 管理页、市场安装、沙箱。Java 进程内插件能执行任意代码，只应安装你信任的插件。
+**不在 0.0.5.2**：进程外/跨语言插件、MCP、除 `ToolProvider`/`ModelProvider`/`PricingPolicy` 外的槽位、UI 管理页、市场安装、沙箱。Java 进程内插件能执行任意代码，只应安装你信任的插件。
 
 ## 2. 目录与清单
 
@@ -53,7 +53,7 @@
 
 ## 3. Java API（`com.zhiyong.HuJing.AetherEvolve.plugin.api`）
 
-编译插件只需 `target/aether-0.0.5.1-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
+编译插件只需 `target/aether-0.0.5.2-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
 
 | 类型 | 作用 |
 |---|---|
@@ -167,7 +167,7 @@ Invoke-RestMethod "$base/api/v1/plugins/org.example.echo-tool/versions/1.0.0" -M
 
 无插件也会提供四个核心保底工具：`system-info`、`file-read`、`file-write`、`command`（均为 `owner=core,builtin=true`）。外部插件是 additive：多个插件的工具同时在表中，调用谁才执行谁；插件名冲突只拒绝后启用的整个候选，不撤销内置/原插件；停用其中一个不影响其他。
 
-0.0.5.x 的插件槽位为 `ToolProvider`（共存追加）、`ModelProvider`（按名称排他）与 `PricingPolicy`（单 active 排他，占位冲突返回 `PRICING_POLICY_OCCUPIED`）；内置模型连接器和内置价目表属于核心保底，不依赖插件。0.0.5.1 的 O0 执行观测只增加宿主事件与只读 API，不改变插件 API；其余无保底槽位/有序链由后续真实槽位按统一标准接入。
+0.0.5.x 的插件槽位为 `ToolProvider`（共存追加）、`ModelProvider`（按名称排他）与 `PricingPolicy`（单 active 排他，占位冲突返回 `PRICING_POLICY_OCCUPIED`）；内置模型连接器和内置价目表属于核心保底，不依赖插件。0.0.5.1 的 O0 执行观测只增加宿主事件与只读 API，不改变插件 API；0.0.5.2 的 Chat Lite/模型源配置页与模型元数据偏好同样不改变插件 API；其余无保底槽位/有序链由后续真实槽位按统一标准接入。
 
 ## 7. 调用结果、取消与日志
 

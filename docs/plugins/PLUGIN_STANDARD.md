@@ -1,6 +1,6 @@
 # 太衍插件接口统一标准
 
-> 状态：v0.5（2026-12-28：0.0.5.0实际落地受信任Java进程内ToolProvider、ModelProvider与PricingPolicy；0.0.5.1新增O0执行观测事件/只读API但不改变插件API；本文件其余跨语言/槽位仍为后续规范） ｜ 许可：Apache License 2.0
+> 状态：v0.5（2026-12-29：0.0.5.0实际落地受信任Java进程内ToolProvider、ModelProvider与PricingPolicy；0.0.5.1新增O0执行观测事件/只读API；0.0.5.2新增Chat Lite/模型配置页与模型目录偏好持久化，均不改变插件API；本文件其余跨语言/槽位仍为后续规范） ｜ 许可：Apache License 2.0
 > 配套：[插件清单](PLUGIN_INVENTORY.md) ｜ [市场规范](PLUGIN_MARKETPLACE.md)
 
 本文件定义“一个东西怎样才算太衍插件”。目标是让 Java 插件与经进程外协议接入的其他语言社区插件遵守同一套语义；让官方可选插件和社区插件同台；让插件缺失、坏了、慢了都不影响核心。

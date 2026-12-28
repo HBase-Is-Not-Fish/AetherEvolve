@@ -99,7 +99,7 @@ public class ModelService {
                 "Basalt Local default sample base URL is the founder's LAN address; a localhost fallback is tried during discovery.",
                 "Third-party SK sources use type=openai-compatible; vendor-specific protocols can register a ModelProvider via plugin API.",
                 "0.0.5.x persists per-call usage to the core SQLite token ledger; analytics are available at /api/v1/observability/tokens.",
-                "This is the model access foundation; there is no operator chat workbench yet."));
+                "0.0.5.2 adds the Vben Chat Lite preview for multi-turn operator chat; model sources and model metadata can be managed at /#/models. ReAct/tools/DAG orchestration and context compression are not part of this preview."));
         return result;
     }
 

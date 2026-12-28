@@ -12,6 +12,12 @@
     "analytics": "分析页",
     "workspace": "工作台"
   },
+  "chat": {
+    "title": "聊天"
+  },
+  "models": {
+    "title": "模型"
+  },
   "system": {
     "title": "系统",
     "update": "更新中心"

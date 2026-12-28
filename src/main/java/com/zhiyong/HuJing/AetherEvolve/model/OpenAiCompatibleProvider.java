@@ -95,12 +95,49 @@ public final class OpenAiCompatibleProvider implements ModelProvider {
                 }
                 Long context = jsonLong(item.path("context_length"));
                 if (context == null) {
+                    context = jsonLong(item.path("context_window"));
+                }
+                if (context == null) {
+                    context = jsonLong(item.path("max_context_length"));
+                }
+                if (context == null) {
+                    context = jsonLong(item.path("max_model_len"));
+                }
+                if (context == null) {
                     context = jsonLong(item.path("meta").path("n_ctx"));
+                }
+                if (context == null) {
+                    context = jsonLong(item.path("top_provider").path("context_length"));
                 }
                 List<String> modalities = new ArrayList<>();
                 for (JsonNode modality : item.path("architecture").path("input_modalities")) {
                     if (modality.isString()) {
-                        modalities.add(modality.asText());
+                        if (!modalities.contains(modality.asText())) modalities.add(modality.asText());
+                    }
+                }
+                if (modalities.isEmpty()) {
+                    for (JsonNode modality : item.path("input_modalities")) {
+                        if (modality.isString() && !modalities.contains(modality.asText())) {
+                            modalities.add(modality.asText());
+                        }
+                    }
+                }
+                if (modalities.isEmpty()) {
+                    String modality = textOrNull(item.path("architecture").path("modality"));
+                    if (modality != null) {
+                        String input = modality.contains("->") ? modality.substring(0, modality.indexOf("->")) : modality;
+                        for (String part : input.split("\\+")) {
+                            String itemPart = part.trim();
+                            if (!itemPart.isBlank() && !modalities.contains(itemPart)) modalities.add(itemPart);
+                        }
+                    }
+                }
+                if (modalities.isEmpty()) {
+                    boolean vision = item.path("capabilities").path("vision").asBoolean(false)
+                            || item.path("vision").asBoolean(false)
+                            || item.path("architecture").path("vision").asBoolean(false);
+                    if (vision) {
+                        modalities.add("image");
                     }
                 }
                 List<String> efforts = new ArrayList<>();

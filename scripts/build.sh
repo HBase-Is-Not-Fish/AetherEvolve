@@ -24,4 +24,4 @@ pnpm --dir web run build:antd
 $maven -B test
 $maven -B -DskipTests package
 
-sha256sum target/aether-0.0.5.1.jar target/aether-0.0.5.1-plugin-api-0.1.jar target/aether-0.0.5.1-supervisor.jar
+sha256sum target/aether-0.0.5.2.jar target/aether-0.0.5.2-plugin-api-0.1.jar target/aether-0.0.5.2-supervisor.jar

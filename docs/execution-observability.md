@@ -1,6 +1,6 @@
 # 统一执行观测地基（O0）
 
-本页说明 `0.0.5.1` 的最小执行观测切片。它只建立统一事实契约、关联 ID、追加式事件存储和只读查询接缝；不是完整运营台，也不重写既有 Token 账本、计价、DAG 状态或分析页。
+本页说明由 `0.0.5.1` 引入、`0.0.5.2` 继续保留的最小执行观测切片。它只建立统一事实契约、关联 ID、追加式事件存储和只读查询接缝；不是完整运营台，也不重写既有 Token 账本、计价、DAG 状态或分析页。Chat Lite（0.0.5.2）继续通过 O0 模型事件记录调用，不改变本页契约。
 
 ## 1. 能回答什么
 
@@ -95,7 +95,7 @@
 ## 8. 验证
 
 - JUnit：`ExecutionEventStoreTest`（schema v3/重开/幂等/失败日志）、`ExecutionObservabilityIntegrationTest`（真实 DAG 工具链、模型 `callId`/`sessionId`、未关联、`unknown/terminal_missing`、游标分页）。
-- 真实进程重启：`python -X utf8 tests/v0.0.5.1/execution-restart-smoke.py`（使用实际打包 jar；启动真实 DAG 链路、停止并重新启动同一 workRoot 后核对事件/时间线）。
+- 真实进程重启：`python -X utf8 tests/v0.0.5.2/execution-restart-smoke.py`（使用实际打包 jar；启动真实 DAG 链路、停止并重新启动同一 workRoot 后核对事件/时间线）。
 - 回归：`mvn -B -o test`；HTTP/DAG/update/Windows/Ubuntu 真实 Chrome 脚本；现有 Token 账本/分析页不回归。
 
 契约与实现见 `src/main/java/com/zhiyong/HuJing/AetherEvolve/execution/`。

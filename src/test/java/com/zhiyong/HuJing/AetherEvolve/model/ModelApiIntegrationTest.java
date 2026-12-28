@@ -42,6 +42,7 @@ import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProviderDescriptor;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelRequest;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelResponse;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelStreamListener;
+import com.zhiyong.HuJing.AetherEvolve.WorkRoot;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.CancellationToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -217,6 +218,72 @@ class ModelApiIntegrationTest {
         JsonNode tool = MAPPER.readTree(toolAnswer.body()).path("response").path("choices").get(0);
         assertEquals("get_weather", tool.path("toolCalls").get(0).path("name").asText());
         assertEquals("{\"city\":\"Shanghai\"}", tool.path("toolCalls").get(0).path("argumentsJson").asText());
+    }
+
+    @Test
+    void modelMetadataPreferencesPersistAndResetToDetectedValues() throws Exception {
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("id", "pref-src");
+        config.put("displayName", "Preference Stub");
+        config.put("type", "openai-compatible");
+        config.put("baseUrl", "http://127.0.0.1:" + STUB.getAddress().getPort() + "/v1");
+        config.put("apiKey", "sk-pref-plain");
+        config.put("timeoutMs", 5000);
+        assertEquals(200, send("POST", "/api/v1/models/providers", config).statusCode());
+        assertEquals(200, send("POST", "/api/v1/models/providers/pref-src/discover?refresh=true", null).statusCode());
+        assertTrue(Files.isRegularFile(WORK_ROOT.resolve(".aether/models/catalog.json")));
+
+        Map<String, Object> preference = new LinkedHashMap<>();
+        preference.put("modelId", "stub-vision");
+        preference.put("contextLength", 4096);
+        preference.put("multimodal", false);
+        HttpResponse<String> saved = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", preference);
+        assertEquals(200, saved.statusCode(), saved.body());
+        JsonNode savedResult = MAPPER.readTree(saved.body());
+        assertEquals(4096, savedResult.path("model").path("contextLength").asInt());
+        assertEquals("manual", savedResult.path("model").path("contextLengthSource").asText());
+        assertFalse(savedResult.path("model").path("multimodal").asBoolean(true));
+        assertEquals("manual", savedResult.path("model").path("multimodalSource").asText());
+        String preferenceText = Files.readString(WORK_ROOT.resolve(".aether/models/model-preferences.json"));
+        assertTrue(preferenceText.contains("\"contextLength\" : 4096"));
+        assertTrue(preferenceText.contains("\"multimodal\" : false"));
+
+        JsonNode overview = MAPPER.readTree(send("GET", "/api/v1/models", null).body());
+        JsonNode provider = null;
+        for (JsonNode item : overview.path("providers")) {
+            if ("pref-src".equals(item.path("id").asText())) provider = item;
+        }
+        assertNotNull(provider);
+        JsonNode model = provider.path("models").get(0);
+        assertEquals(4096, model.path("contextLength").asInt());
+        assertEquals(2048, model.path("autoContextLength").asInt());
+        assertEquals("manual", model.path("contextLengthSource").asText());
+        assertFalse(model.path("multimodal").asBoolean(true));
+        assertTrue(model.path("autoInputModalities").toString().contains("image"));
+
+        ModelCatalogService reloaded = new ModelCatalogService(new WorkRoot(WORK_ROOT.toString()), MAPPER,
+                "http://192.168.88.1:18080/v1", "http://127.0.0.1:18080/v1", "basalt-local");
+        reloaded.load();
+        JsonNode reloadedSource = MAPPER.valueToTree(reloaded.sourceView(reloaded.source("pref-src")));
+        JsonNode reloadedModel = reloadedSource.path("models").get(0);
+        assertEquals("stub-vision", reloadedModel.path("id").asText());
+        assertEquals(4096, reloadedModel.path("contextLength").asInt());
+        assertEquals(2048, reloadedModel.path("autoContextLength").asInt());
+        assertEquals("manual", reloadedModel.path("contextLengthSource").asText());
+        assertFalse(reloadedModel.path("multimodal").asBoolean(true));
+        assertEquals("manual", reloadedModel.path("multimodalSource").asText());
+
+        Map<String, Object> reset = new LinkedHashMap<>();
+        reset.put("modelId", "stub-vision");
+        reset.put("contextLength", null);
+        reset.put("multimodal", null);
+        HttpResponse<String> resetResponse = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", reset);
+        assertEquals(200, resetResponse.statusCode(), resetResponse.body());
+        JsonNode resetModel = MAPPER.readTree(resetResponse.body()).path("model");
+        assertEquals(2048, resetModel.path("contextLength").asInt());
+        assertEquals("provider", resetModel.path("contextLengthSource").asText());
+        assertTrue(resetModel.path("multimodal").asBoolean(false));
+        assertEquals("provider", resetModel.path("multimodalSource").asText());
     }
 
     @Test

@@ -12,6 +12,12 @@
     "analytics": "Analytics",
     "workspace": "Workspace"
   },
+  "chat": {
+    "title": "Chat"
+  },
+  "models": {
+    "title": "Models"
+  },
   "system": {
     "title": "System",
     "update": "Updates"
