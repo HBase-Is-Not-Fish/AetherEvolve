@@ -14,6 +14,7 @@ import urllib.request
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 JAR = REPO / 'target' / 'aether-0.0.5.1.jar'
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def free_port():
@@ -32,7 +33,7 @@ def request(base, method, path, body=None, token=None):
         headers['Authorization'] = 'Bearer ' + token
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with OPENER.open(req, timeout=15) as response:
             raw = response.read().decode('utf-8')
             return response.status, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as error:
