@@ -102,6 +102,7 @@
 
 ### 3.3 模型路由（`ModelRouter`，0.0.6.0）
 
+- 想从零编写并打包自己的路由插件、以及安装后如何热配置、重载同版本代码、升级/替换和回到内置策略，见独立教程 [模型路由与自定义 ModelRouter 插件指南](MODEL_ROUTING_GUIDE.md)；本节是契约摘要。
 - **先分模式**：`POST /api/v1/models/chat` 的 body `routing` 为 `auto` 才执行路由（聊天页右下角选 **Auto**）；省略或 `routing=locked` 表示**锁定**显式 provider/model，内置和插件路由都不会运行（`routing.status=locked`、`router=explicit:model-lock`）。默认是锁定模式，因此手选某个模型可以锁住性能/成本，路由不是必需的，也不是唯一的策略来源。
 - **内置 Auto 策略**（`builtin:complexity`，不用装插件即存在）：宿主按确定性启发式计算 `complexity`（有 tools、有图片、`textChars > maxSimpleChars`、`messageCount > maxSimpleMessages` 或用户文本命中 `complexKeywords` 即 `complex`，否则 `simple`）；`simple` 选候选 `costStars` 最低者，`complex` 选 `performanceStars` 最高者；并列依次偏好更高性能/更低成本、默认目标、候选顺序。成本/性能星全部默认 **5/5**，在模型页“编辑模型”弹窗或 `PUT /api/v1/models/providers/{id}/model-preferences` 登记（1–10 整数，`costStars`/`performanceStars`）；全部 5/5 或并列时保持默认目标，**不会随机改投**。阈值/关键词通过 `GET/PUT /api/v1/routing` 热更新。默认目标就是请求的 provider/model（或按模型 id 匹配到的源）；可用性只来自启用配置源中已拉取清单的模型，另加默认目标本身。
 - **插件替代**：`PluginContext.register(new ModelRouter() {...})` 注册时清单必须声明 `ModelRouter` 槽位；`descriptor().name()` 要匹配 `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`。一个插件最多注册一个 `ModelRouter`；整个宿主同一时刻只允许一个 active 路由插件，第二个占用者以 `MODEL_ROUTER_OCCUPIED` 拒绝并保留原路由。停用/卸载后 Auto 调用回到内置策略。宿主在默认目标解析成功后才调用插件（默认目标解析失败保持原错误，不进入路由）。

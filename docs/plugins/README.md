@@ -6,7 +6,7 @@
 
 太衍采用**微内核 + 核心内置保底 + 可选插件**。内核只留推动自举式自进化、队长—队员自增殖、跨平台协同和系统稳定运行所必需的骨架；其余能力尽量交给插件，让官方、社区与商业提供者各展所长，也避免几十个版本各自维护一套扩展。
 
-## 四个文件
+## 本目录文档
 
 | 文档 | 回答什么 |
 |---|---|
@@ -14,6 +14,7 @@
 | [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md) | **统一接口标准**：插件身份、清单、版本兼容、生命周期、配置、跨语言调用、Token 报告、故障回退、空插件日志与验收 |
 | [PLUGIN_MARKETPLACE.md](PLUGIN_MARKETPLACE.md) | **插件市场规范**：命名空间、索引元数据、发布与升级、多市场、许可与商业标注、兼容与下线 |
 | [JAVA_PLUGIN_GUIDE.md](JAVA_PLUGIN_GUIDE.md) | **0.0.6.0 可用的 Java 进程内 ToolProvider / ModelProvider / PricingPolicy / ModelRouter 开发/使用指南**：SDK、示例、安装/热升级/停用/卸载 API 与限制 |
+| [MODEL_ROUTING_GUIDE.md](MODEL_ROUTING_GUIDE.md) | **默认模型路由与自定义 ModelRouter 插件教程**：复杂度启发式、星级选择、SDK 契约、完整示例、编译打包、安装/热配置/重新挂载/替换/回退与排障 |
 | 本文 | 原则、术语与阅读顺序 |
 
 社区愿意做 Agent、Skill、模型市场，也欢迎；见[开放生态说明](../ecosystem/MARKETS.md)。它们不占官方版本，也不替代插件契约。
@@ -29,4 +30,4 @@
 
 插件有自己的版本，与太衍 `X.Y.Z.A` 分离。插件声明它支持的插件协议版本与核心版本范围；在范围内，一个插件可以服务多个核心版本。新能力先落成公开槽位，再实现官方可选插件或社区插件，不再为每个版本另造一套扩展机制。
 
-标准的完整范围仍在演进；字段和约束以 `PLUGIN_STANDARD.md` 为准。到 `0.0.6.0` 实际落地的是受信任 Java 进程内 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`（见[Java plugin guide](JAVA_PLUGIN_GUIDE.md)、[计价策略参考插件](../../examples/plugins/pricing-sample/README.md)与[复杂度路由样例](../../examples/plugins/complexity-router-sample/README.md)）；未落地范围不会被宣称为已支持。
+标准的完整范围仍在演进；字段和约束以 `PLUGIN_STANDARD.md` 为准。到 `0.0.6.0` 实际落地的是受信任 Java 进程内 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`（见[Java plugin guide](JAVA_PLUGIN_GUIDE.md)、[模型路由插件指南](MODEL_ROUTING_GUIDE.md)、[计价策略参考插件](../../examples/plugins/pricing-sample/README.md)与[复杂度路由样例](../../examples/plugins/complexity-router-sample/README.md)）；未落地范围不会被宣称为已支持。

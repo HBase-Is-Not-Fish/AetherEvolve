@@ -80,11 +80,11 @@
 - 下拉框里**手选某个具体模型 = 锁定**：该次会话/后续请求都使用这个模型，请求不带 `routing=auto`，内置与插件路由都不运行；适合锁定成本与性能表现。换模型后锁定的就是新模型。
 - 选择 **Auto** = 每次请求在 body 带 `routing: "auto"` 才按策略选择；聊天页会把当前第一个已加入聊天的模型作为默认目标（provider/模型）随请求发送，默认目标只作并列偏好与回退参照，不是锁定。
 - **不装任何插件**时 Auto 使用内置复杂度路由 `builtin:complexity`：
-  - 宿主按确定性启发式算复杂度：有 `tools` → 复杂；有图片 → 复杂；消息文本总字符数超过 `maxSimpleChars`（默认可配置 2000）→ 复杂；消息数超过 `maxSimpleMessages`（默认 6）→ 复杂；用户文本命中复杂意图关键词（默认含“分析”“设计”“证明”“推理”“重构”“调试”、`step-by-step`、`analyze`、`design`、`prove`、`debug` 等，可配置）→ 复杂；否则简单。它是可解释的结构/关键词启发式，不是语义分类器。
+  - 宿主按确定性启发式算复杂度：有 `tools` → 复杂；有图片 → 复杂；消息文本总字符数超过 `maxSimpleChars`（默认可配置 2000）→ 复杂；消息数超过 `maxSimpleMessages`（默认 6）→ 复杂；用户文本命中复杂意图关键词（默认含“分析”“设计”“证明”“推理”“重构”“调试”、`step by step`、`analyze`、`design`、`prove`、`debug` 等，可配置）→ 复杂；否则简单。它是可解释的结构/关键词启发式，不是语义分类器。
   - **简单 → 成本星最低的候选**（并列时性能星更高者优先）；**复杂 → 性能星最高的候选**（并列时成本星更低者优先）；再并列依次偏好默认目标、候选顺序。**全部模型默认 5/5；若你没有登记星级差异或星级并列，结果就是保持默认目标——不会随机改投**。
   - 默认配置下同一个 `basalt-local` 源里的两个模型也会按你登记的星级被选择；只有一个源、多个模型时同样生效。候选是全部启用配置源中**已拉取模型清单**的模型（可能包含未加入聊天的模型）；“加入聊天”只控制手动下拉框显示，不限制路由候选。
   - 修改模型星级（模型页“编辑模型”或 `PUT .../model-preferences`）、修改阈值/关键词（`PUT /api/v1/routing`）后，下一次 Auto 调用生效，无需重启。
-- 可选官方路由样例 `taiyan.official.complexity-router`（单 active 排他）启用后**替代**内置 Auto 策略，规则同样是按复杂度取最便宜/最强候选；停用/卸载后恢复内置。插件异常、超时（默认 1000ms，可配）或返回未知目标时自动回退**内置复杂度决策**并记录 `routing.fallbackReason`；插件不是必需的，路由机制只是样板，用户可以锁定模型、不用路由或用自定义插件替换。
+- 可选官方路由样例 `taiyan.official.complexity-router`（单 active 排他）启用后**替代**内置 Auto 策略，规则同样是按复杂度取最便宜/最强候选；停用/卸载后恢复内置。插件异常、超时（默认 1000ms，可配）或返回未知目标时自动回退**内置复杂度决策**并记录 `routing.fallbackReason`；插件不是必需的，路由机制只是样板，用户可以锁定模型、不用路由或用自定义插件替换。自定义插件的开发、安装与重新挂载见[模型路由与自定义 ModelRouter 插件指南](plugins/MODEL_ROUTING_GUIDE.md)。
 - 记录：`/api/v1/models/chat` 响应（非流式顶层、SSE `response` 事件）、`/api/v1/model-calls/{callId}` 与 O0 `model.call.*` 事件 payload 都带 `routing`：
   `{status, router, requestedProviderId, requestedModel, defaultProviderId, defaultModel, selectedProviderId, selectedModel, changed, complexity, complexityReason, reason, fallbackReason}`。
   - `status=locked` / `router=explicit:model-lock`：手选锁定，未调用路由；

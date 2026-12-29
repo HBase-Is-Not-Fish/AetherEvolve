@@ -1,5 +1,7 @@
 # Complexity Router Sample（官方 `ModelRouter` 参考插件）
 
+> 想写自己的路由插件、或需要重新挂载/替换/调试插件，请看独立教程 [模型路由与自定义 ModelRouter 插件指南](../../../docs/plugins/MODEL_ROUTING_GUIDE.md)。本 README 侧重这个官方样例本身。
+
 这是 0.0.6.0 新增 `ModelRouter` 槽位的官方参考样例，插件 ID `taiyan.official.complexity-router`、版本 `1.0.0`。它不写死模型名，而是从候选的**成本星 / 性能星（1–10 星，用户在模型编辑中登记）**里选择目标：
 
 - **简单任务 → 成本星最低的候选**（并列时性能星更高者优先，再并列偏好调用方默认目标/候选顺序）；
