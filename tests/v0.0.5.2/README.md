@@ -2,12 +2,14 @@
 
 本版在 0.0.5.1 的 Token 账本与 O0 执行观测地基上新增 **Chat Lite 体验预览**：
 
-- Vben 多轮聊天页（`#/chat`）：流式输出、停止生成、新建/切换/删除对话、浏览器本地历史、Token 用量显示、右下角模型选择；
-- 模型配置页（`#/models`）：添加/编辑/删除 OpenAI 兼容模型源，明文 SK，拉取模型清单，自动识别上下文长度与输入模态，并支持手动覆盖/恢复自动；
-- 模型目录与偏好持久化到 `<workRoot>/.aether/models/catalog.json` 与 `model-preferences.json`，重启后仍可选模型；
-- 聊天通过现有 `/api/v1/models/chat` SSE 与 `X-Aether-Session-Id` 归因，继续进入 Token 账本与既有 O0 事件链。
+- Vben 多轮聊天页（`#/chat`）：文字与多图对话、SSE 流式输出、停止生成、新建/切换/删除对话、**服务器 SQLite 历史**（按 `user_id` 隔离，开源版当前单用户）、Token 用量/耗时显示、右下角模型选择；
+- 输入支持 **Ctrl+V 粘贴、拖拽到聊天区或文件选择** 多张图片，发送前有缩略图预览与移除；图片以 OpenAI `image_url` content parts 随消息发送并保存在服务器；
+- AI 正文使用安全的 Markdown → Vue VNode 渲染，无 `v-html`；支持标题、列表、表格、代码、链接等，原始 HTML/脚本按文本显示；
+- 模型配置页（`#/models`）：添加/编辑/删除自定义 OpenAI 兼容源，明文 SK；内置 `basalt-local` 作为样板**可编辑但不可删除**；拉取模型清单后新模型**默认不加入聊天**，由用户逐项勾选；输入上下文用带 `128K`/`256K`/`512K`/`1M`/`Auto` 预设的左右滑块配置，**不设置输出长度**；
+- 模型目录、选择和能力偏好持久化到 `<workRoot>/.aether/models/`；旧版预览已发现模型首次启动迁移为已选，此后新模型默认未选；编辑源保留选择与上下文/多模态偏好；
+- 聊天通过现有 `/api/v1/models/chat` SSE 与 `X-Aether-Session-Id`（服务器会话 ID）归因，继续进入 Token 账本与既有 O0 事件链；历史通过 `/api/v1/chat/conversations`、`.../turns`、`.../messages/{id}` 管理等 API 写入 `<workRoot>/.aether/chat/chat.sqlite`。
 
-本版仍是纯文本聊天预览：不包含工具调用、ReAct、DAG 编排、长期记忆、服务端会话同步、上下文压缩或图片上传；不做多模态输入，只保存/展示模型是否支持图片输入这一能力标记。完整说明见 [聊天与模型源](../../docs/chat-and-models.md) 与 [getting-started](../../docs/getting-started.md)。
+本版仍不是完整聊天工作台：不包含工具调用、ReAct、DAG 编排、长期记忆、摘要式上下文压缩、MCP 或商业版多用户 RBAC。完整说明见 [聊天与模型源](../../docs/chat-and-models.md) 与 [getting-started](../../docs/getting-started.md)。
 
 ## 1. JUnit（累加回归）
 
@@ -15,7 +17,10 @@
 .\mvnw.cmd -B -o test
 ```
 
-预期 **49 tests, 0 failures/errors/skipped**。在 0.0.5.1 的 48 项基础上，`ModelApiIntegrationTest` 新增模型偏好持久化/恢复自动测试（共 6 项）。
+预期 **55 tests, 0 failures/errors/skipped**。在 0.0.5.2 第一版的 49 项基础上：
+
+- `ModelApiIntegrationTest` 从 6 项增至 8 项：内置源编辑但删除被拒、拉取模型默认未选、选择/上下文/多模态的部分更新与持久化、旧版 catalog/preferences 迁移为已选；
+- 新增 `ChatApiIntegrationTest`（4 项）：服务器历史与图片持久化、按用户隔离、未选模型/非法图片被拒且不写历史、助手消息部分更新、删除会话、中断 streaming 在重启后恢复为 error。
 
 ## 2. 打包产物 HTTP / DAG / 执行观测重启冒烟
 
@@ -59,7 +64,7 @@ node tests\v0.0.5.2\ui-smoke.cjs http://127.0.0.1:8080
 node tests\v0.0.5.2\models-ui-smoke.cjs http://127.0.0.1:8080
 ```
 
-脚本自己启动本机临时 OpenAI 兼容 stub：通过 UI 添加模型源并拉取模型，验证明文 SK、自动识别 `context_length`/`max_model_len` 与 `architecture.input_modalities`/`capabilities.vision`，修改上下文长度与多模态、刷新后持久化、恢复自动、删除源；结束清理临时源与 stub。成功输出 `UI_MODELS_SMOKE_OK`。
+脚本自己启动本机临时 OpenAI 兼容 stub：验证内置 `basalt-local` 带“可编辑不可删除”保护、内置源弹窗中 Base URL/SK/回退地址可编辑；通过 UI 添加模型源并拉取模型后两个模型均为未选；勾选“加入聊天”；拖动输入上下文滑块、点击 `128K`/`256K`/`512K`/`1M`/`Auto` 预设并保存，检查没有输出长度控件；刷新后选择/手动上下文/多模态仍持久化；取消选择后重新拉取不会自动加入且上下文偏好保留；编辑自定义源（修改 SK）后重新拉取仍保留选择与偏好；删除自定义源但内置源保留。结束清理临时源与 stub。成功输出 `UI_MODELS_SMOKE_OK`。
 
 ### 4.3 聊天页（自包含 stub）
 
@@ -67,13 +72,16 @@ node tests\v0.0.5.2\models-ui-smoke.cjs http://127.0.0.1:8080
 node tests\v0.0.5.2\chat-ui-smoke.cjs http://127.0.0.1:8080
 ```
 
-脚本自己启动本机临时 OpenAI 兼容 stub 并通过 UI 配置源，然后验证：多轮上下文真实随请求发送、流式文本实时显示、停止生成、切换模型、用户头像在消息右侧/AI 头像在左侧、模型选择器位于输入区右下角、刷新后浏览器本地历史保留；结束清理临时源与 stub。成功输出 `UI_CHAT_SMOKE_OK`。
+脚本自己启动本机临时 OpenAI 兼容 stub 并通过 UI 配置源。验证：未勾选模型不出现在聊天下拉框；多轮上下文真实随请求发送；流式输出、停止生成、切换模型、头像左右布局、右下角模型选择器；Markdown 标题/粗体/斜体/行内代码/列表/表格/链接正确渲染，回复中的 `<script>` 只按文本显示且不执行；粘贴两张图、移除一张、再拖入两张图后实际发送 3 张并显示在用户消息；浏览器 localStorage 中不存聊天内容或图片，清空本地聊天 UI 状态并刷新后完整历史仍从服务器恢复；设置 16K 输入上限后发送 17K 级真实 stub 回复，下一轮省略较早的两条消息并出现提示，而服务器端会话仍保留全部 4 条消息。成功输出 `UI_CHAT_SMOKE_OK`。
 
-以上 UI 脚本都设置 `AETHER_BROWSER_PATH` 可指定真实 Chrome，未设置时使用 Playwright 默认 Chromium。脚本要求页面/API 已启动，使用默认样板管理员 `AetherEvolve/123456`。
+以上 UI 脚本都设置 `AETHER_BROWSER_PATH` 可指定真实 Chrome，未设置时使用 Playwright 默认 Chromium。脚本要求页面/API 已启动并已有默认样板管理员 `AetherEvolve/123456`；聊天脚本建议在干净的测试 workRoot 上运行，避免旧会话影响首次发送后的上下文消息数。
+
+> `chat-ui-smoke.cjs` 会在同一 workRoot 中创建工作根数据，但不自动清理会话；用干净工作根或专用测试实例运行。
 
 ## 5. 边界与真实模型
 
-- Chat Lite 的 streaming、取消、多轮历史、模型切换和本地持久化由上述自动化覆盖；真实 Basalt 的模型输出与 Token 账本/用量仍需在内部验收中单独记录，不能用 stub 测试替代真实模型证明。
-- 上下文长度与多模态是**展示/配置元数据**，本版不会据此自动压缩上下文或上传图片；长对话触达模型窗口限制时显示上游错误。
-- 模型源 SK 按发起人当前策略明文保存/返回/显示（企业版前不做隐藏/加密/KMS）；只应使用测试或包周期 key。
-- 模型选择和聊天历史保存在浏览器 localStorage，不跨浏览器/设备同步；多用户共享浏览器不隔离本地会话。
+- Chat Lite 的 streaming、取消、多轮历史、模型切换、服务器持久化、多图上传、安全 Markdown 与输入上限裁剪由上述自动化覆盖；真实 Basalt 的模型输出、图片识别、Token 账本/用量与 O0 归因仍需在内部验收中单独记录，不能用 stub 测试替代真实模型证明。
+- 输入上下文上限是**近似 token 预算**，用于发送前省略最早的用户/助手消息对；不是精确 tokenizer 计数，也不是摘要式压缩。服务器保留完整历史。
+- 浏览器 localStorage 只保存选中的模型键和上一次打开的对话 ID 等界面状态，不保存聊天内容/图片；开源版当前只有一个用户，但服务器表和查询都用 `user_id` 隔离，为后续多用户 RBAC 预留。
+- 模型源 SK 按发起人当前策略明文保存/返回/显示（企业版前不做隐藏/加密/KMS）；只应使用测试或包周期 key。聊天历史及图片 data URL 也明文存于服务器 SQLite，请保护 workRoot。
+- 单条最多 6 张图片、仅 PNG/JPEG/WebP/GIF，服务端限制单张解码 5MB、总计 18MB；没有独立附件存储、音视频或其他文件支持。

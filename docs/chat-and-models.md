@@ -1,13 +1,13 @@
 # 聊天与模型源（0.0.5.2 体验预览）
 
-本页说明 `0.0.5.2` 的 **Chat Lite 体验预览**：先让普通用户能在页面里配置模型源，并进行真实的多轮纯文本聊天。它不是完整聊天工作台，不包含工具调用、ReAct、DAG 编排、长期记忆或上下文压缩；这些能力仍按项目路线后续交付。
+本页说明 `0.0.5.2` 的 **Chat Lite 体验预览**：用户可以在页面里配置模型源、选择要加入聊天的模型，并进行真实的多轮聊天。本版支持服务器 SQLite 历史、多图粘贴/拖拽上传和安全 Markdown 渲染；仍不包含工具调用、ReAct、DAG 编排、长期记忆、服务端摘要式上下文压缩、MCP 或跨厂商专用协议。完整聊天工作台仍按项目路线后续交付。
 
 ## 1. 打开页面
 
 登录后左侧菜单出现：
 
-- **聊天**（`/#/chat`）：多轮纯文本对话；
-- **模型**（`/#/models`）：配置 OpenAI 兼容模型源。
+- **聊天**（`/#/chat`）：多轮文字与图片对话、服务器历史、Markdown 回复；
+- **模型**（`/#/models`）：配置 OpenAI 兼容模型源、拉取清单并挑选要加入聊天的模型。
 
 两条入口与原有“概览 / 分析页 / 工作台 / 系统 / 项目”并存，既有 Token 账本和分析页不回归。
 
@@ -21,14 +21,30 @@
    - **SK（API Key）**：按早期版本策略以**明文**保存/显示/返回；
    - 可选的回退 Base URL（每行一个）、超时毫秒数、启用开关；
 3. 点击 **保存并拉取模型**。系统会调用该源的 `GET {baseUrl}/models` 读取模型清单；
-4. 每个模型行可查看/修改：
-   - **上下文长度**：优先使用源返回的 `context_length`、`context_window`、`max_context_length`、`max_model_len`、`meta.n_ctx`、`top_provider.context_length` 等字段；
-   - **多模态**：优先从 `architecture.input_modalities`、`input_modalities`、`architecture.modality` 或 `capabilities.vision`/`vision` 判断；
-   - 当源没有提供或值不准确时，可手动输入上下文长度、勾选“支持图片输入”，点击 **保存**；点击 **恢复自动** 回到源返回值。
+4. 在模型卡片上点击 **编辑** 可修改显示名称、Base URL（IP/端口）、SK、回退地址、超时与启用状态；点击 **删除** 可删除自定义源；
+5. 每个模型卡片的行首有 **加入聊天** 勾选框。**拉取模型清单后不会自动把所有模型加入聊天**，只有被勾选的模型才会出现在聊天页的模型下拉框中。
 
-内置 `Basalt Local` 源来自服务端配置，页面只读显示并允许拉取模型清单/调整模型能力覆盖，不能修改其 Base URL、删除或改名。自定义源可编辑、删除；删除会同时清理其模型清单缓存与偏好。
+### 内置 Basalt 本地源
 
-模型源配置保存到 `<workRoot>/.aether/models/providers.json`；拉取结果缓存到 `catalog.json`；手动上下文/多模态偏好保存到 `model-preferences.json`。重启服务后仍会加载这些缓存与偏好。
+- `basalt-local` 作为样板源始终存在，页面上显示“样板 · 可编辑不可删除”；
+- 它**不可删除**（删除请求返回 `409 BUILTIN_MODEL_PROVIDER`），但可以通过 **编辑** 修改 SK、Base URL/端口/IP、回退地址、显示名称、超时与启用状态，不需要改代码或配置文件；
+- 页面修改会作为覆盖保存到 `<workRoot>/.aether/models/providers.json`（带 `builtIn: true`）；没改过的字段继续使用启动参数/环境属性默认值；
+- 其他标准 OpenAI 兼容源可新增、编辑、删除。本页只配置 `openai-compatible` 连接器；插件 `ModelProvider` 仍由插件机制注册，不在此页配置。
+
+### 上下文输入上限与多模态
+
+- 自动识别继续保留：支持 `context_length`、`context_window`、`max_context_length`、`max_model_len`、`meta.n_ctx`、`top_provider.context_length` 等字段；
+- 输入模态自动识别支持 `architecture.input_modalities`、`input_modalities`、`architecture.modality`、`capabilities.vision`/`vision` 等字段；
+- 上下文上限可用**左右拖拽滑块**设置，提供 `128K`、`256K`、`512K`、`1M`、`Auto` 五个快捷预设；滑块范围为 16K 到 2M、步进 8K，可继续微调。`Auto` 使用源自动识别的值；
+- **输出长度不设置**：本版页面不提供输出长度/输出截断配置，也不会在聊天请求中写入 `max_tokens`，避免异常截断；模型自行决定输出；
+- 每个模型仍可勾选 **支持图片输入**，用于覆盖自动识别的多模态能力；
+- “保存设置”只保存输入上下文与多模态覆盖；“恢复自动”只清除这两项手动覆盖，**不会改变“加入聊天”的选择**；
+- “加入聊天”是独立的部分更新，保存或刷新模型清单不会清空已选模型或上下文关联偏好。修改源时即使改变 Base URL，已有选择/上下文/多模态偏好也保留，新的模型清单需重新拉取，新出现的模型默认不加入聊天；
+- 该输入上限会实际用于聊天页的发前历史裁剪（见 §3），不只是展示元数据。
+
+模型源配置保存到 `<workRoot>/.aether/models/providers.json`；拉取结果缓存到 `catalog.json`；手动选择、上下文与多模态偏好保存到 `model-preferences.json`（含 `selected`、`contextLength`、`multimodal`）。重启服务后仍会加载这些缓存与偏好。
+
+从 0.0.5.2 第一版工作根升级时，旧版已发现的模型会在首次启动迁移为“已加入聊天”，避免既有模型突然从聊天下拉框消失；此后新拉取的模型默认未选中，需要用户本人勾选。
 
 ### SK 说明
 
@@ -38,50 +54,113 @@
 
 打开“聊天”页：
 
-- 在输入区**右下角的“模型”下拉框**选择 provider/model；模型行会显示上下文长度与是否支持图片输入（仅供参考）；
+- 输入区右下角的“模型”下拉框只列出**已启用且已勾选“加入聊天”**的模型；模型下方显示输入上限与是否支持图片输入；
 - 输入消息后按 **Enter** 发送，**Shift+Enter** 换行；中文输入法组合期间的 Enter 不会误发送；
 - 回复通过 SSE 实时显示；生成中可点击 **停止生成** 终止当前请求（同时通知服务端取消）；
-- 左侧可 **＋ 新对话**、切换或删除会话；历史保存在当前浏览器 `localStorage`（键 `aether.chat.v1`），刷新页面仍保留；
-- 用户消息气泡在右侧（“我”头像在最右），AI 响应气泡在左侧（“AI”头像在最左）；
+- 左侧可 **＋ 新对话**、切换或删除会话；历史保存在**服务器 SQLite**，刷新、清浏览器数据后仍从服务器恢复；
+- 用户消息气泡在右侧（“我”头像在最右），AI 响应气泡在左侧（“AI”头像在最左）；用户消息可以同时带文字与图片；
 - AI 消息下方显示模型名、耗时和 Token 用量（有返回时）；错误/停止状态会明确显示；
-- 每条对话生成一个 `sessionId`，聊天请求带 `X-Aether-Session-Id`、`X-Aether-Feature: chat`、`X-Aether-Caller: vben-chat`，继续进入现有 Token 账本与 O0 `model.call.*` 事件。
+- 每条对话生成一个服务器会话 ID，聊天请求带 `X-Aether-Session-Id`（即对话 ID）、`X-Aether-Feature: chat`、`X-Aether-Caller: vben-chat`，继续进入现有 Token 账本与 O0 `model.call.*` 事件。
 
-多轮请求会把此前已完成的用户/AI 消息对按顺序放进 `messages` 再发送。上下文很长时，本版**不会**自动压缩、裁剪或估算；如果超过模型窗口，页面会显示上游错误，需要新建对话或等待后续的上下文压缩版本。
+### 服务器历史与按用户存储
+
+- 历史数据库是 `<workRoot>/.aether/chat/chat.sqlite`（独立于 `<workRoot>/.aether/state.sqlite` 的 Token 账本/DAG 库），包含 `chat_conversations` 与 `chat_messages` 两张表，所有查询都带 `user_id`；
+- 开源版只有 1 个用户，当前身份是 `AuthService.DEFAULT_USERNAME = "AetherEvolve"`，但会话和消息表从第一天起保留 `user_id` 列，为商业版多用户 RBAC 留出接缝；商业版尚未实现多用户认证；
+- 浏览器只在 `localStorage` 保存当前选中的模型键和上次打开的对话 ID 等界面偏好，**不再保存聊天内容或图片**；旧版 `aether.chat.v1` 历史不会被新版读取或自动迁移；
+- 发送时，服务端先把用户消息与一个 `streaming` 状态的助手占位消息原子写入 SQLite，并把会话标题更新为第一条消息的摘要；随后浏览器通过现有 `/api/v1/models/chat` 流式调用模型，并在生成过程中节流同步助手内容，结束/停止/出错时写入最终内容、状态、耗时、Token 用量与错误；
+- 停止、网络错误或页面关闭不会留下“完整成功”的假象：未完成消息标记为 `stopped` 或 `error`；服务重启时把仍为 `streaming` 的消息恢复为 `stopped`（有部分内容）或 `error`（无内容），并写入 `CHAT_STREAM_INTERRUPTED` 错误码；
+- 完整对话历史始终留在服务器；请求裁剪只影响发给模型的上下文。
+
+### 图片：粘贴、拖拽、多张与发送
+
+- 在输入框聚焦时按 **Ctrl+V**，或把图片文件拖进聊天区，或用“图片”按钮选择，即可添加图片；
+- 单条消息最多 **6 张**；接受 PNG、JPEG、WebP、GIF。输入区提供缩略图预览与逐张移除按钮，发送前可编辑文字或删图；
+- 大图或大文件会在浏览器内缩放到最长边不超过 1600 px 并转为 JPEG，以减小请求；服务端再校验 MIME、base64 与大小（单张解码后不超过 5 MB，单条总大小不超过 18 MB），拒绝 `data:text/html` 等非图片 data URL；
+- 图片以 OpenAI 多模态 `content` parts 发送：
+
+```json
+{
+  "role": "user",
+  "content": [
+    { "type": "text", "text": "这张图片主要是什么颜色？" },
+    { "type": "image_url", "image_url": { "url": "data:image/png;base64,..." } }
+  ]
+}
+```
+
+- 图片 data URL 随用户消息保存在 SQLite 的 `attachments_json` 中，因此刷新后仍能看到用户发过的图片；模型调用日志/逐次调用 JSON 继续对图片 data URL 脱敏，不记录 base64 本体；
+- 当前聊天的模型必须被标记为支持图片输入（自动识别或页面手动勾选）。若选中模型不支持图片，带图发送会给出明确提示，不会悄悄丢弃图片；请切换支持视觉的模型，或在模型页为它勾选“支持图片输入”；
+- 图片会作为后续多轮历史的输入一部分（直到按输入上限裁剪掉），Token 用量仍以模型返回的 usage 为准，本版不估算费用。
+
+### Markdown 回复
+
+AI 正文（以及用户消息正文）使用安全的 **Markdown → Vue VNode** 渲染，不调用 `v-html`，因此不需要额外前端依赖，也不会执行回复里的 HTML/脚本。支持：
+
+- 标题（`#`–`######`）、段落、硬换行、引用、无序/有序列表、分隔线；
+- 加粗、斜体、删除线、行内代码、围栏代码块（带语言标签）；
+- Markdown 链接（只允许 `http`/`https`/`mailto`/`#`，以新标签页打开并带 `noopener noreferrer nofollow`）、HTTP(S) 图片、GFM 表格；
+- 其他原始 HTML 一律按文本显示；`<script>` 等标签不会变成 DOM 节点，也不会执行。外部链接仍由用户点击访问，本版不做网页抓取或链接预览。
+
+### 输入上下文上限如何生效
+
+- 发送前，前端按所选模型当前有效的 `contextLength`（手动滑块值或自动识别值）估算输入 token；估算规则为 CJK 字符约 1 token/字、其他字符约 4 字符/token、每张图片暂按约 1024 tokens 记并加消息开销。它只是保守估算，不是模型真实 tokenizer 的精确计数；
+- 当历史超过该输入上限时，从**最早的一对已完成用户/助手消息**开始省略，直到本轮请求在预算内；当前这条用户消息不会被裁剪；
+- 被省略的只是本次请求的历史；服务器数据库仍保留完整对话，页面会显示“为控制成本，已按约 X 的输入上限省略 N 条较早消息”的提示；
+- 如果当前消息本身（含图片估算）就超过输入上限，发送会被拒绝并提示缩短消息或调高模型页的输入上限，不会发出必然超限的请求；
+- 本版**不做摘要式上下文压缩，也不保存压缩后的替代历史**；它只做发前裁剪。上下文上限未知时不做裁剪；模型真实窗口仍可能因 tokenizer 差异或服务端限制产生上游错误，页面会原样显示错误，不伪造成功；
+- 因为输出长度不设、也不写 `max_tokens`，裁剪预算针对的是“输入上限”，输出由模型自行决定；这避免替用户设置一个过小的输出截断值。
 
 ## 4. 已知边界
 
-- 仅纯文本聊天；没有工具调用、ReAct、DAG、长期记忆、Prompt Manifest、图片上传或 MCP。
-- 模型源页的“多模态”是能力标记，用于提示与后续能力选择；本版聊天还不能发送图片。
-- 浏览器本地历史不跨设备/浏览器同步；多用户共用同一浏览器时不隔离本地会话。
-- 上下文长度与多模态偏好目前不影响 Token 计数或请求内容，只作为展示与后续能力选择元数据；Token 仍以模型返回的 usage 和现有账本为准。
-- 模型调用失败、模型源不可达或 token 过期时，页面显示错误信息，不伪造回复；不会在失败时伪造 Token 或模型事件。
-- 临时停止/断线可能导致未完成消息；刷新后未完成的流会标记为已停止或失败，不会显示成完整成功。
+- 没有工具调用、ReAct、DAG 编排、长期记忆、Prompt Manifest、MCP 或云厂商专用协议；
+- 多模态只支持随消息发送图片 data URL；不支持音频/视频/任意文件，不支持图片编辑、OCR 专用流程或图床上传；
+- 开源版仍只有 1 个管理账号；聊天表有 `user_id` 并在所有查询中按用户隔离，但没有多用户注册、RBAC、SSO 或跨用户共享；
+- 历史图片以 base64 存在 SQLite，数据库会随图片增长；缺少独立的附件文件存储、清理/归档或压缩策略，本版限制单条图片数量与大小；
+- 上下文上限是近似预算，不是精确 tokenizer 计数；没有摘要式长期记忆或多轮压缩；
+- 输入输出仍由浏览器经 `/api/v1/models/chat` 直连调用；聊天历史写入与模型调用是两个 API 步骤，极端网络中断时可能出现消息占位未最终更新，页面会在下次加载标记为中断；服务重启恢复只处理服务端仍为 `streaming` 的记录；
+- 模型页的模型源只支持 OpenAI 兼容协议；插件 `ModelProvider` 不在聊天下拉框中；
+- 模型调用失败、模型源不可达或 token 过期时，页面显示错误信息，不伪造回复、Token 或模型事件。
 
 ## 5. 相关 API
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/v1/models` | 模型源与已缓存模型清单（含上下文/多模态/来源字段），SK 明文 |
-| `POST` | `/api/v1/models/providers` | 新增/覆盖自定义模型源 |
-| `PUT` | `/api/v1/models/providers/{id}` | 更新自定义模型源 |
-| `DELETE` | `/api/v1/models/providers/{id}` | 删除自定义模型源及其缓存/偏好 |
-| `POST` | `/api/v1/models/providers/{id}/discover?refresh=true` | 拉取模型清单并写缓存 |
-| `PUT` | `/api/v1/models/providers/{id}/model-preferences` | 保存/重置单个模型的上下文长度与多模态偏好，请求体 `{modelId, contextLength, multimodal}`，null 表示恢复自动 |
-| `POST` | `/api/v1/models/chat?provider={providerId}` | 非流式/SSE 聊天；`stream: true` 时返回 `start`/`text_delta`/`reasoning_delta`/`response`/`done`/`error` 事件 |
+| `GET` | `/api/v1/models` | 模型源与已缓存模型清单（含 `selected`、上下文、多模态、来源字段），SK 明文 |
+| `POST` | `/api/v1/models/providers` | 新增自定义模型源，或按已有 `id`（含内置 `basalt-local`）编辑 |
+| `PUT` | `/api/v1/models/providers/{id}` | 更新模型源；自定义源与内置源都可编辑，内置源保留 `builtIn=true` |
+| `DELETE` | `/api/v1/models/providers/{id}` | 删除自定义源及其缓存/偏好；内置 `basalt-local` 返回 `409 BUILTIN_MODEL_PROVIDER` |
+| `POST` | `/api/v1/models/providers/{id}/discover?refresh=true` | 拉取模型清单并写缓存；新模型默认 `selected=false`，已有选择与能力偏好保留 |
+| `PUT` | `/api/v1/models/providers/{id}/model-preferences` | 部分更新单个模型的偏好；可只提交 `selected`、`contextLength`、`multimodal` 中任意字段 |
+| `GET` | `/api/v1/chat/conversations` | 当前用户的会话摘要列表（标题、消息数、最后预览、时间），不返回图片正文 |
+| `POST` | `/api/v1/chat/conversations` | 创建新会话，可选 `{title}` |
+| `GET` | `/api/v1/chat/conversations/{id}` | 读取当前用户的一个完整会话与有序消息（含图片附件） |
+| `DELETE` | `/api/v1/chat/conversations/{id}` | 删除当前用户的会话及其消息 |
+| `POST` | `/api/v1/chat/conversations/{id}/turns` | 原子追加用户消息与助手占位：`{content, attachments, model, providerId}`；要求模型已勾选“加入聊天” |
+| `PATCH` | `/api/v1/chat/conversations/{id}/messages/{messageId}` | 部分更新助手消息（内容、思考、状态、模型调用 ID、耗时、usage、错误等）；用户消息不可 PATCH |
+| `POST` | `/api/v1/models/chat?provider={providerId}` | 现有非流式/SSE 模型调用；`stream: true` 返回 `start`/`text_delta`/`reasoning_delta`/`response`/`done`/`error` 事件，支持图片 content parts |
 | `POST` | `/api/v1/model-calls/{callId}/cancel` | 取消正在生成的模型调用 |
 
-`PUT .../model-preferences` 的示例：
+`PUT .../model-preferences` 是**部分更新**：只提交你想改的字段，未提交字段保持不变。示例：
 
 ```json
 {
   "modelId": "vendor/model",
+  "selected": true,
   "contextLength": 131072,
   "multimodal": true
 }
 ```
 
-将 `contextLength` 或 `multimodal` 设为 `null` 即清除对应手动覆盖、回到自动识别的值。
+只加入聊天：
+
+```json
+{ "modelId": "vendor/model", "selected": true }
+```
+
+将 `contextLength` 或 `multimodal` 设为 `null` 即清除对应手动覆盖、回到自动识别值；`selected` 必须是 `true`/`false`，不会被自动恢复。`contextLength` 接受 1..100000000 的正整数（页面滑块范围是 16K..2M）。
+
+聊天历史 API 都由登录 Bearer token 保护，服务端使用当前单用户身份；客户端不能通过请求参数读取其他 `user_id` 的会话。`POST .../turns` 只在 `providerId/model` 存在、来源启用、模型已发现且被勾选时写入历史；附件需为 PNG/JPEG/WebP/GIF data URL，并能通过服务端大小与 MIME 校验。
 
 ## 6. 验证入口
 
-公开测试与操作步骤见 [tests/v0.0.5.2/README.md](../tests/v0.0.5.2/README.md)；其中 `models-ui-smoke.cjs` 与 `chat-ui-smoke.cjs` 使用自包含的临时 OpenAI 兼容 stub 验证页面、模型拉取、偏好持久化、多轮上下文、流式/停止、模型切换与本地历史。真实 Basalt 与 Token/用量证据由内部验收单独记录，不能用 stub 替代。
+公开测试与操作步骤见 [tests/v0.0.5.2/README.md](../tests/v0.0.5.2/README.md)。其中 `models-ui-smoke.cjs` 验证内置源编辑/不可删、拉取后不自动加入、滑块五预设、选择/偏好持久化、编辑源保留选择与偏好；`chat-ui-smoke.cjs` 验证服务器历史、Markdown/XSS、粘贴/拖拽多图、停止、清空本地聊天状态后从服务器恢复，以及输入上限裁剪而服务器保留完整历史。真实 Basalt 与 Token/用量证据由内部验收单独记录，不能用 stub 替代。

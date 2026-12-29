@@ -232,11 +232,17 @@ class ModelApiIntegrationTest {
         assertEquals(200, send("POST", "/api/v1/models/providers", config).statusCode());
         assertEquals(200, send("POST", "/api/v1/models/providers/pref-src/discover?refresh=true", null).statusCode());
         assertTrue(Files.isRegularFile(WORK_ROOT.resolve(".aether/models/catalog.json")));
+        JsonNode initialModel = MAPPER.readTree(send("GET", "/api/v1/models", null).body()).path("providers").get(0);
+        for (JsonNode provider : MAPPER.readTree(send("GET", "/api/v1/models", null).body()).path("providers")) {
+            if ("pref-src".equals(provider.path("id").asText())) initialModel = provider.path("models").get(0);
+        }
+        assertFalse(initialModel.path("selected").asBoolean(true), "newly discovered models must not join chat automatically");
 
         Map<String, Object> preference = new LinkedHashMap<>();
         preference.put("modelId", "stub-vision");
         preference.put("contextLength", 4096);
         preference.put("multimodal", false);
+        preference.put("selected", true);
         HttpResponse<String> saved = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", preference);
         assertEquals(200, saved.statusCode(), saved.body());
         JsonNode savedResult = MAPPER.readTree(saved.body());
@@ -244,9 +250,11 @@ class ModelApiIntegrationTest {
         assertEquals("manual", savedResult.path("model").path("contextLengthSource").asText());
         assertFalse(savedResult.path("model").path("multimodal").asBoolean(true));
         assertEquals("manual", savedResult.path("model").path("multimodalSource").asText());
+        assertTrue(savedResult.path("model").path("selected").asBoolean());
         String preferenceText = Files.readString(WORK_ROOT.resolve(".aether/models/model-preferences.json"));
         assertTrue(preferenceText.contains("\"contextLength\" : 4096"));
         assertTrue(preferenceText.contains("\"multimodal\" : false"));
+        assertTrue(preferenceText.contains("\"selected\" : true"));
 
         JsonNode overview = MAPPER.readTree(send("GET", "/api/v1/models", null).body());
         JsonNode provider = null;
@@ -260,6 +268,7 @@ class ModelApiIntegrationTest {
         assertEquals("manual", model.path("contextLengthSource").asText());
         assertFalse(model.path("multimodal").asBoolean(true));
         assertTrue(model.path("autoInputModalities").toString().contains("image"));
+        assertTrue(model.path("selected").asBoolean());
 
         ModelCatalogService reloaded = new ModelCatalogService(new WorkRoot(WORK_ROOT.toString()), MAPPER,
                 "http://192.168.88.1:18080/v1", "http://127.0.0.1:18080/v1", "basalt-local");
@@ -272,6 +281,22 @@ class ModelApiIntegrationTest {
         assertEquals("manual", reloadedModel.path("contextLengthSource").asText());
         assertFalse(reloadedModel.path("multimodal").asBoolean(true));
         assertEquals("manual", reloadedModel.path("multimodalSource").asText());
+        assertTrue(reloadedModel.path("selected").asBoolean());
+
+        Map<String, Object> selectionOnly = new LinkedHashMap<>();
+        selectionOnly.put("modelId", "stub-vision");
+        selectionOnly.put("selected", false);
+        HttpResponse<String> selectionResponse = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", selectionOnly);
+        assertEquals(200, selectionResponse.statusCode(), selectionResponse.body());
+        JsonNode selectionModel = MAPPER.readTree(selectionResponse.body()).path("model");
+        assertFalse(selectionModel.path("selected").asBoolean(true));
+        assertEquals(4096, selectionModel.path("contextLength").asInt(), "selection-only update must preserve contextLength");
+        assertFalse(selectionModel.path("multimodal").asBoolean(true), "selection-only update must preserve multimodal");
+
+        Map<String, Object> selectAgain = new LinkedHashMap<>();
+        selectAgain.put("modelId", "stub-vision");
+        selectAgain.put("selected", true);
+        assertEquals(200, send("PUT", "/api/v1/models/providers/pref-src/model-preferences", selectAgain).statusCode());
 
         Map<String, Object> reset = new LinkedHashMap<>();
         reset.put("modelId", "stub-vision");
@@ -284,6 +309,101 @@ class ModelApiIntegrationTest {
         assertEquals("provider", resetModel.path("contextLengthSource").asText());
         assertTrue(resetModel.path("multimodal").asBoolean(false));
         assertEquals("provider", resetModel.path("multimodalSource").asText());
+        assertTrue(resetModel.path("selected").asBoolean(), "resetting auto capabilities must preserve chat selection");
+    }
+
+    @Test
+    void existingPreviewCatalogMigratesDiscoveredModelsToSelected() throws Exception {
+        Path legacyRoot = Files.createTempDirectory("aether-model-legacy-");
+        Path models = legacyRoot.resolve(".aether/models");
+        Files.createDirectories(models);
+        Files.writeString(models.resolve("catalog.json"), """
+                {
+                  "version": 1,
+                  "providers": [{
+                    "id": "basalt-local",
+                    "baseUrl": "http://127.0.0.1:18080/v1",
+                    "discoveredAt": "2026-12-28T00:00:00Z",
+                    "models": [{
+                      "id": "legacy-model", "ownedBy": "legacy", "contextLength": 65536,
+                      "inputModalities": ["text"], "reasoningEfforts": [],
+                      "defaultReasoningEffort": null, "status": null, "metadata": {}
+                    }]
+                  }]
+                }
+                """);
+        Files.writeString(models.resolve("model-preferences.json"), """
+                {
+                  "version": 1,
+                  "providers": [{
+                    "id": "basalt-local",
+                    "models": [{"id": "legacy-model", "contextLength": 32768, "multimodal": null}]
+                  }]
+                }
+                """);
+        ModelCatalogService migrated = new ModelCatalogService(new WorkRoot(legacyRoot.toString()), MAPPER,
+                "http://192.168.88.1:18080/v1", "http://127.0.0.1:18080/v1", "basalt-local");
+        migrated.load();
+        JsonNode view = MAPPER.valueToTree(migrated.sourceView(migrated.source("basalt-local")));
+        JsonNode legacyModel = view.path("models").get(0);
+        assertEquals("legacy-model", legacyModel.path("id").asText());
+        assertEquals(32768, legacyModel.path("contextLength").asInt());
+        assertEquals(65536, legacyModel.path("autoContextLength").asInt());
+        assertEquals("manual", legacyModel.path("contextLengthSource").asText());
+        assertTrue(legacyModel.path("selected").asBoolean(), "the preview discovered all models as chat options");
+        String migratedPreferences = Files.readString(models.resolve("model-preferences.json"));
+        assertTrue(migratedPreferences.contains("\"version\" : 2"));
+        assertTrue(migratedPreferences.contains("\"selected\" : true"));
+    }
+
+    @Test
+    void builtInBasaltIsEditableButCannotBeDeleted() throws Exception {
+        JsonNode before = MAPPER.readTree(send("GET", "/api/v1/models", null).body()).path("providers").get(0);
+        assertEquals("basalt-local", before.path("id").asText());
+        Map<String, Object> original = new LinkedHashMap<>();
+        original.put("id", "basalt-local");
+        original.put("displayName", before.path("displayName").asText());
+        original.put("type", "openai-compatible");
+        original.put("baseUrl", before.path("baseUrl").asText());
+        original.put("apiKey", before.path("apiKey").asText());
+        List<String> originalFallback = new java.util.ArrayList<>();
+        for (JsonNode item : before.path("fallbackBaseUrls")) originalFallback.add(item.asText());
+        original.put("fallbackBaseUrls", originalFallback);
+        original.put("timeoutMs", before.path("timeoutMs").asLong());
+        original.put("enabled", before.path("enabled").asBoolean(true));
+
+        Map<String, Object> edited = new LinkedHashMap<>(original);
+        edited.put("displayName", "Basalt Local Edited");
+        edited.put("baseUrl", "http://192.168.88.99:19090/v1");
+        edited.put("apiKey", "sk-edited-builtin");
+        edited.put("fallbackBaseUrls", List.of("http://127.0.0.1:19090/v1"));
+        edited.put("timeoutMs", 45000);
+        try {
+            HttpResponse<String> update = send("PUT", "/api/v1/models/providers/basalt-local", edited);
+            assertEquals(200, update.statusCode(), update.body());
+            JsonNode source = MAPPER.readTree(update.body()).path("source");
+            assertTrue(source.path("builtIn").asBoolean());
+            assertEquals("Basalt Local Edited", source.path("displayName").asText());
+            assertEquals("http://192.168.88.99:19090/v1", source.path("baseUrl").asText());
+            assertEquals("sk-edited-builtin", source.path("apiKey").asText());
+            assertEquals("http://127.0.0.1:19090/v1", source.path("fallbackBaseUrls").get(0).asText());
+            assertEquals(45000, source.path("timeoutMs").asLong());
+            String providers = Files.readString(WORK_ROOT.resolve(".aether/models/providers.json"));
+            assertTrue(providers.contains("\"builtIn\" : true"));
+            assertTrue(providers.contains("sk-edited-builtin"));
+
+            HttpResponse<String> remove = send("DELETE", "/api/v1/models/providers/basalt-local", null);
+            assertEquals(409, remove.statusCode(), remove.body());
+            assertEquals("BUILTIN_MODEL_PROVIDER", MAPPER.readTree(remove.body()).path("error").path("code").asText());
+            assertTrue(Files.readString(WORK_ROOT.resolve(".aether/models/providers.json")).contains("Basalt Local Edited"));
+        } finally {
+            HttpResponse<String> restored = send("PUT", "/api/v1/models/providers/basalt-local", original);
+            assertEquals(200, restored.statusCode(), restored.body());
+        }
+        HttpResponse<String> afterRestore = send("GET", "/api/v1/models", null);
+        JsonNode restoredSource = MAPPER.readTree(afterRestore.body()).path("providers").get(0);
+        assertEquals(before.path("baseUrl").asText(), restoredSource.path("baseUrl").asText());
+        assertEquals(before.path("apiKey").asText(), restoredSource.path("apiKey").asText());
     }
 
     @Test

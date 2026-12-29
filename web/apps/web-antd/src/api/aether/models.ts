@@ -5,6 +5,7 @@ export type ModelSourceKind = 'manual' | 'provider' | 'unknown' | string;
 export interface ModelCapabilityView {
   id: string;
   ownedBy?: string;
+  selected?: boolean;
   contextLength: null | number;
   autoContextLength?: null | number;
   contextLengthSource?: ModelSourceKind;
@@ -122,15 +123,18 @@ export function deleteModelProvider(id: string) {
 export function saveModelPreference(
   providerId: string,
   modelId: string,
-  contextLength: null | number,
-  multimodal: null | boolean,
+  patch: {
+    contextLength?: null | number;
+    multimodal?: boolean | null;
+    selected?: boolean;
+  },
 ) {
   return requestJson<any>(
     `/api/v1/models/providers/${encodeURIComponent(providerId)}/model-preferences`,
     {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ modelId, contextLength, multimodal }),
+      body: JSON.stringify({ modelId, ...patch }),
     },
   );
 }

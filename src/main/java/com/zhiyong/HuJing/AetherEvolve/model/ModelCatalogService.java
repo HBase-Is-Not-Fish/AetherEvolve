@@ -44,6 +44,7 @@ public class ModelCatalogService {
     private final String basaltFallbackUrl;
     private final String basaltApiKey;
     private final List<ModelSource> builtIns;
+    private final Map<String, ModelSource> builtInOverrides = new LinkedHashMap<>();
     private final Map<String, ModelSource> custom = new LinkedHashMap<>();
     private final Map<String, Discovered> discovered = new ConcurrentHashMap<>();
     private final Map<String, String> resolvedBaseUrl = new ConcurrentHashMap<>();
@@ -52,7 +53,7 @@ public class ModelCatalogService {
     private record Discovered(List<ModelCapability> models, String discoveredAt, String baseUrl) {
     }
 
-    private record ModelPreference(Long contextLength, Boolean multimodal) {
+    private record ModelPreference(Long contextLength, Boolean multimodal, Boolean selected) {
     }
 
     public ModelCatalogService(WorkRoot workRoot, ObjectMapper mapper,
@@ -78,6 +79,8 @@ public class ModelCatalogService {
                     ModelSource source = parseStored(node);
                     if (source != null && !source.builtIn()) {
                         custom.put(source.id(), source);
+                    } else if (source != null && builtIns.stream().anyMatch(item -> item.id().equals(source.id()))) {
+                        builtInOverrides.put(source.id(), source);
                     }
                 }
             } catch (Exception ignored) {
@@ -86,6 +89,7 @@ public class ModelCatalogService {
         }
         loadCatalog();
         loadPreferences();
+        migrateLegacySelections();
     }
 
     private ModelSource parseStored(JsonNode node) {
@@ -102,7 +106,7 @@ public class ModelCatalogService {
         long timeout = node.path("timeoutMs").asLong(DEFAULT_TIMEOUT_MS);
         return new ModelSource(id, node.path("displayName").asText(id), "openai-compatible",
                 normalizeBaseUrl(node.path("baseUrl").asText("")), node.path("apiKey").asText(""),
-                fallback, timeout, false, node.path("enabled").asBoolean(true));
+                fallback, timeout, node.path("builtIn").asBoolean(false), node.path("enabled").asBoolean(true));
     }
 
     private Path providersFile() {
@@ -122,7 +126,9 @@ public class ModelCatalogService {
             Path file = providersFile();
             Files.createDirectories(file.getParent());
             List<Map<String, Object>> items = new ArrayList<>();
-            for (ModelSource source : custom.values()) {
+            List<ModelSource> storedSources = new ArrayList<>(builtInOverrides.values());
+            storedSources.addAll(custom.values());
+            for (ModelSource source : storedSources) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("id", source.id());
                 item.put("displayName", source.displayName());
@@ -131,10 +137,11 @@ public class ModelCatalogService {
                 item.put("apiKey", source.apiKey());
                 item.put("fallbackBaseUrls", source.fallbackBaseUrls());
                 item.put("timeoutMs", source.timeoutMs());
+                item.put("builtIn", source.builtIn());
                 item.put("enabled", source.enabled());
                 items.add(item);
             }
-            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 1, "providers", items)).getBytes(StandardCharsets.UTF_8));
+            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 2, "providers", items)).getBytes(StandardCharsets.UTF_8));
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_CONFIG_SAVE_FAILED", "保存明文模型配置失败: " + exception.getMessage());
         }
@@ -184,6 +191,7 @@ public class ModelCatalogService {
                     item.put("id", model.getKey());
                     item.put("contextLength", model.getValue().contextLength());
                     item.put("multimodal", model.getValue().multimodal());
+                    item.put("selected", model.getValue().selected());
                     models.add(item);
                 }
                 if (!models.isEmpty()) {
@@ -195,7 +203,7 @@ public class ModelCatalogService {
             }
             Path file = preferencesFile();
             Files.createDirectories(file.getParent());
-            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 1, "providers", items)).getBytes(StandardCharsets.UTF_8));
+            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 2, "providers", items)).getBytes(StandardCharsets.UTF_8));
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_CONFIG_SAVE_FAILED", "保存模型能力配置失败: " + exception.getMessage());
         }
@@ -241,14 +249,62 @@ public class ModelCatalogService {
                     if (modelId.isBlank()) continue;
                     Long context = jsonLong(model.path("contextLength"));
                     Boolean multimodal = nullableBoolean(model.path("multimodal"));
-                    if (context != null || multimodal != null) {
-                        preferences.put(modelId, new ModelPreference(context, multimodal));
+                    Boolean selected = nullableBoolean(model.path("selected"));
+                    if (context != null || multimodal != null || selected != null) {
+                        preferences.put(modelId, new ModelPreference(context, multimodal, selected));
                     }
                 }
                 if (!preferences.isEmpty()) modelPreferences.put(providerId, preferences);
             }
         } catch (Exception ignored) {
             // Preferences can be re-entered from the UI; do not block startup.
+        }
+    }
+
+    /**
+     * 0.0.5.2 preview treated every discovered model as a chat option. Preserve that behavior when a
+     * legacy workRoot is upgraded, then write explicit selection flags so later discoveries can default to off.
+     */
+    private void migrateLegacySelections() {
+        boolean changed = false;
+        for (Map<String, ModelPreference> preferences : modelPreferences.values()) {
+            for (Map.Entry<String, ModelPreference> entry : preferences.entrySet()) {
+                ModelPreference current = entry.getValue();
+                if (current.selected() == null) {
+                    entry.setValue(new ModelPreference(current.contextLength(), current.multimodal(), true));
+                    changed = true;
+                }
+            }
+        }
+        for (Map.Entry<String, Discovered> entry : discovered.entrySet()) {
+            Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(entry.getKey(), key -> new ConcurrentHashMap<>());
+            for (ModelCapability model : entry.getValue().models()) {
+                if (!preferences.containsKey(model.id())) {
+                    preferences.put(model.id(), new ModelPreference(null, null, true));
+                    changed = true;
+                }
+            }
+        }
+        if (changed || !Files.isRegularFile(preferencesFile())) {
+            try {
+                persistPreferences();
+            } catch (Exception ignored) {
+                // A read-only workRoot still serves the defaults; later saves report the write failure.
+            }
+        }
+    }
+
+    private synchronized void seedDiscoveryPreferences(String providerId, List<ModelCapability> models) {
+        Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(providerId, key -> new ConcurrentHashMap<>());
+        boolean changed = false;
+        for (ModelCapability model : models) {
+            if (!preferences.containsKey(model.id())) {
+                preferences.put(model.id(), new ModelPreference(null, null, false));
+                changed = true;
+            }
+        }
+        if (changed) {
+            persistPreferences();
         }
     }
 
@@ -303,7 +359,10 @@ public class ModelCatalogService {
     }
 
     public synchronized List<ModelSource> sources() {
-        List<ModelSource> all = new ArrayList<>(builtIns);
+        List<ModelSource> all = new ArrayList<>();
+        for (ModelSource builtIn : builtIns) {
+            all.add(builtInOverrides.getOrDefault(builtIn.id(), builtIn));
+        }
         all.addAll(custom.values());
         return List.copyOf(all);
     }
@@ -317,6 +376,11 @@ public class ModelCatalogService {
         return sources().stream().filter(item -> item.id().equals(id)).findFirst().orElse(null);
     }
 
+    public synchronized boolean isModelSelected(String providerId, String modelId) {
+        ModelPreference preference = modelPreferences.getOrDefault(providerId, Map.of()).get(modelId);
+        return preference != null && Boolean.TRUE.equals(preference.selected());
+    }
+
     public synchronized ModelSource upsert(Map<String, Object> body) {
         if (body == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "request不能为空");
@@ -326,50 +390,58 @@ public class ModelCatalogService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "id必须为字母数字开头，仅含字母数字/._-，最长64");
         }
         ModelSource existing = sources().stream().filter(item -> item.id().equals(id)).findFirst().orElse(null);
-        if (existing != null && existing.builtIn()) {
-            throw new ApiException(HttpStatus.CONFLICT, "BUILTIN_MODEL_PROVIDER", "内置Basalt预设不可修改；可用环境属性覆盖默认地址或新建自定义源");
-        }
-        String type = String.valueOf(body.getOrDefault("type", "openai-compatible"));
+        boolean builtIn = existing != null && existing.builtIn();
+        String type = String.valueOf(body.getOrDefault("type", existing == null ? "openai-compatible" : existing.type()));
         if (!"openai-compatible".equals(type)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "本版仅内置openai-compatible连接器；插件ModelProvider由插件注册");
         }
         String baseUrl;
         try {
-            baseUrl = normalizeBaseUrl(String.valueOf(body.get("baseUrl")));
+            String rawBaseUrl = body.containsKey("baseUrl") ? String.valueOf(body.get("baseUrl"))
+                    : existing == null ? "" : existing.baseUrl();
+            baseUrl = normalizeBaseUrl(rawBaseUrl);
             validateBaseUrl(baseUrl);
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "baseUrl必须为http://或https://地址");
         }
         String apiKey = body.containsKey("apiKey") ? String.valueOf(body.get("apiKey") == null ? "" : body.get("apiKey")) : (existing == null ? "" : existing.apiKey());
         List<String> fallback = new ArrayList<>();
-        if (body.get("fallbackBaseUrls") instanceof List<?> list) {
-            for (Object item : list) {
-                if (item != null && !String.valueOf(item).isBlank()) {
-                    String url = normalizeBaseUrl(String.valueOf(item));
-                    validateBaseUrl(url);
-                    fallback.add(url);
+        try {
+            if (body.get("fallbackBaseUrls") instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item != null && !String.valueOf(item).isBlank()) {
+                        String url = normalizeBaseUrl(String.valueOf(item));
+                        validateBaseUrl(url);
+                        fallback.add(url);
+                    }
                 }
+            } else if (existing != null) {
+                fallback.addAll(existing.fallbackBaseUrls());
             }
-        } else if (existing != null) {
-            fallback.addAll(existing.fallbackBaseUrls());
+        } catch (Exception exception) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "fallbackBaseUrls必须为http://或https://地址");
         }
         long timeout = body.get("timeoutMs") instanceof Number number ? number.longValue() : (existing == null ? DEFAULT_TIMEOUT_MS : existing.timeoutMs());
         if (timeout < 1000 || timeout > 1800000) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "timeoutMs必须在1000..1800000");
         }
-        String displayName = String.valueOf(body.getOrDefault("displayName", existing == null ? id : existing.displayName()));
+        String displayName = body.get("displayName") == null ? (existing == null ? id : existing.displayName())
+                : String.valueOf(body.get("displayName"));
         boolean enabled = body.get("enabled") instanceof Boolean value ? value : (existing == null || existing.enabled());
-        ModelSource next = new ModelSource(id, displayName, type, baseUrl, apiKey, fallback, timeout, false, enabled);
-        boolean baseUrlChanged = existing != null && !existing.baseUrl().equals(baseUrl);
-        custom.put(id, next);
-        persist();
-        discovered.remove(id);
-        resolvedBaseUrl.remove(id);
-        if (baseUrlChanged) {
-            modelPreferences.remove(id);
-            persistPreferences();
+        ModelSource next = new ModelSource(id, displayName, type, baseUrl, apiKey, fallback, timeout, builtIn, enabled);
+        if (builtIn) {
+            builtInOverrides.put(id, next);
+        } else {
+            custom.put(id, next);
         }
-        persistCatalog();
+        persist();
+        boolean endpointChanged = existing != null
+                && (!existing.baseUrl().equals(baseUrl) || !existing.fallbackBaseUrls().equals(List.copyOf(fallback)));
+        if (endpointChanged) {
+            discovered.remove(id);
+            resolvedBaseUrl.remove(id);
+            persistCatalog();
+        }
         return next;
     }
 
@@ -379,7 +451,7 @@ public class ModelCatalogService {
             throw new ApiException(HttpStatus.NOT_FOUND, "MODEL_PROVIDER_NOT_FOUND", "模型源不存在: " + id);
         }
         if (existing.builtIn()) {
-            throw new ApiException(HttpStatus.CONFLICT, "BUILTIN_MODEL_PROVIDER", "内置Basalt预设不可删除");
+            throw new ApiException(HttpStatus.CONFLICT, "BUILTIN_MODEL_PROVIDER", "内置 Basalt 本地源作为样板保留，不可删除；可以编辑它的地址、SK 与回退地址");
         }
         custom.remove(id);
         persist();
@@ -429,6 +501,7 @@ public class ModelCatalogService {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", model.id());
         item.put("ownedBy", model.ownedBy());
+        item.put("selected", preference != null && Boolean.TRUE.equals(preference.selected()));
         item.put("contextLength", context);
         item.put("autoContextLength", autoContext);
         item.put("contextLengthSource", preference != null && preference.contextLength() != null ? "manual" : autoContext != null ? "provider" : "unknown");
@@ -455,9 +528,15 @@ public class ModelCatalogService {
         }
         ModelCapability capability = discoveredModels(providerId).stream().filter(model -> model.id().equals(modelId)).findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "MODEL_NOT_DISCOVERED", "模型源尚未拉取该模型，请先拉取模型清单: " + modelId));
-        Long contextLength = null;
+        ModelPreference existing = modelPreferences.getOrDefault(providerId, Map.of()).get(modelId);
+        Long contextLength = existing == null ? null : existing.contextLength();
+        Boolean multimodal = existing == null ? null : existing.multimodal();
+        Boolean selected = existing == null ? null : existing.selected();
+        boolean changed = false;
         if (body.containsKey("contextLength")) {
+            changed = true;
             Object value = body.get("contextLength");
+            contextLength = null;
             if (value != null && !(value instanceof String text && text.isBlank())) {
                 try {
                     contextLength = value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value).trim());
@@ -469,9 +548,10 @@ public class ModelCatalogService {
                 }
             }
         }
-        Boolean multimodal = null;
         if (body.containsKey("multimodal")) {
+            changed = true;
             Object value = body.get("multimodal");
+            multimodal = null;
             if (value instanceof Boolean bool) {
                 multimodal = bool;
             } else if (value != null && !(value instanceof String text && text.isBlank())) {
@@ -482,13 +562,25 @@ public class ModelCatalogService {
                 multimodal = Boolean.parseBoolean(text);
             }
         }
-        Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(providerId, key -> new ConcurrentHashMap<>());
-        if (contextLength == null && multimodal == null) {
-            preferences.remove(modelId);
-            if (preferences.isEmpty()) modelPreferences.remove(providerId);
-        } else {
-            preferences.put(modelId, new ModelPreference(contextLength, multimodal));
+        if (body.containsKey("selected")) {
+            changed = true;
+            Object value = body.get("selected");
+            if (value instanceof Boolean bool) {
+                selected = bool;
+            } else {
+                String text = value == null ? "" : String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+                if (!text.equals("true") && !text.equals("false")) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "selected必须为true/false");
+                }
+                selected = Boolean.parseBoolean(text);
+            }
         }
+        if (!changed) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "至少提供 contextLength、multimodal 或 selected");
+        }
+        if (selected == null) selected = Boolean.FALSE;
+        Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(providerId, key -> new ConcurrentHashMap<>());
+        preferences.put(modelId, new ModelPreference(contextLength, multimodal, selected));
         persistPreferences();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
@@ -520,6 +612,7 @@ public class ModelCatalogService {
                 List<ModelCapability> models = provider.listModels();
                 discovered.put(id, new Discovered(models, Instant.now().toString(), baseUrl));
                 resolvedBaseUrl.put(id, baseUrl);
+                seedDiscoveryPreferences(id, models);
                 persistCatalog();
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("ok", true);

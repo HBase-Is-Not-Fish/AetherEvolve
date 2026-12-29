@@ -33,12 +33,38 @@ function startStubServer() {
           if (!['ui-fast', 'ui-vision'].includes(model)) {
             return json(response, 404, { error: { message: 'unknown model', type: 'invalid_request_error' } });
           }
-          const last = lastUserText(messages);
+          const lastMessage = lastUserMessage(messages);
+          const last = lastMessage.text;
+          const imageCount = lastMessage.images;
           const slow = last.startsWith('SLOW');
-          const answer = slow
-            ? `开始输出慢速流。${Array.from({ length: 36 }, (_, index) => `片段${String(index + 1).padStart(2, '0')}。`).join('')}`
-            : `多轮测试：收到「${last.slice(0, 80)}」。本次请求共带 ${messages.length} 条上下文消息，当前模型 ${model}。`;
-          const promptTokens = Math.max(1, Math.floor(messages.reduce((sum, item) => sum + String(item.content || '').length, 0) / 4));
+          const huge = last.startsWith('LONG');
+          const markdown = last.startsWith('MARKDOWN_TEST');
+          let answer = `多轮测试：收到「${last.slice(0, 80)}」。本次请求共带 ${messages.length} 条上下文消息，当前模型 ${model}。`;
+          if (imageCount > 0) {
+            answer = `${last.slice(0, 40)}：收到 ${imageCount} 张图片。本次请求共带 ${messages.length} 条上下文消息，当前模型 ${model}。`;
+          } else if (markdown) {
+            answer = [
+              '## Markdown 响应',
+              '',
+              '这是 **加粗内容** 和 *斜体内容*，以及 `inline-code`。',
+              '',
+              '- 列表一',
+              '- 列表二',
+              '',
+              '| 列A | 列B |',
+              '| --- | --- |',
+              '| 值1 | 值2 |',
+              '',
+              '[安全链接](https://example.com/markdown)',
+              '',
+              '<script>window.__aetherXss=1</script>',
+            ].join('\n');
+          } else if (huge) {
+            answer = `LONG_ANSWER:${'长'.repeat(17_000)}`;
+          } else if (slow) {
+            answer = `开始输出慢速流。${Array.from({ length: 36 }, (_, index) => `片段${String(index + 1).padStart(2, '0')}。`).join('')}`;
+          }
+          const promptTokens = Math.max(1, Math.floor(messageContentLength(messages) / 4));
           const completionTokens = Math.max(1, Math.floor(answer.length / 4));
           if (!body.stream) {
             return json(response, 200, {
@@ -54,9 +80,11 @@ function startStubServer() {
             'Content-Type': 'text/event-stream; charset=utf-8',
           });
           response.flushHeaders();
-          const pieces = answer.match(/.{1,18}/gs) || [''];
+          const pieceSize = huge ? 2000 : 18;
+          const pieces = answer.match(new RegExp(`.{1,${pieceSize}}`, 'gs')) || [''];
           for (const piece of pieces) {
-            await sleep(slow ? 120 : 25);
+            if (slow) await sleep(120);
+            else if (!huge) await sleep(25);
             writeEvent(response, {
               id: 'chatcmpl-ui-stub',
               model,
@@ -131,16 +159,29 @@ function readJson(request) {
   });
 }
 
-function lastUserText(messages) {
+function lastUserMessage(messages) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message.role !== 'user') continue;
     if (Array.isArray(message.content)) {
-      return message.content.map((part) => part.text || '').join(' ');
+      return {
+        text: message.content.map((part) => part.text || '').filter(Boolean).join(' '),
+        images: message.content.filter((part) => part.type === 'image_url').length,
+      };
     }
-    return String(message.content || '');
+    return { text: String(message.content || ''), images: 0 };
   }
-  return '';
+  return { text: '', images: 0 };
+}
+
+function messageContentLength(messages) {
+  return messages.reduce((total, message) => {
+    if (typeof message.content === 'string') return total + message.content.length;
+    if (Array.isArray(message.content)) {
+      return total + message.content.reduce((sum, part) => sum + String(part.text || '').length, 0);
+    }
+    return total;
+  }, 0);
 }
 
 module.exports = { startStubServer };
