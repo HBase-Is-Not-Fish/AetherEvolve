@@ -237,12 +237,18 @@ class ModelApiIntegrationTest {
             if ("pref-src".equals(provider.path("id").asText())) initialModel = provider.path("models").get(0);
         }
         assertFalse(initialModel.path("selected").asBoolean(true), "newly discovered models must not join chat automatically");
+        assertEquals(5, initialModel.path("costStars").asInt(), "default cost stars must be 5");
+        assertEquals(5, initialModel.path("performanceStars").asInt(), "default performance stars must be 5");
+        assertEquals("default", initialModel.path("costStarsSource").asText());
+        assertEquals("default", initialModel.path("performanceStarsSource").asText());
 
         Map<String, Object> preference = new LinkedHashMap<>();
         preference.put("modelId", "stub-vision");
         preference.put("contextLength", 4096);
         preference.put("multimodal", false);
         preference.put("selected", true);
+        preference.put("costStars", 3);
+        preference.put("performanceStars", 8);
         HttpResponse<String> saved = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", preference);
         assertEquals(200, saved.statusCode(), saved.body());
         JsonNode savedResult = MAPPER.readTree(saved.body());
@@ -251,10 +257,16 @@ class ModelApiIntegrationTest {
         assertFalse(savedResult.path("model").path("multimodal").asBoolean(true));
         assertEquals("manual", savedResult.path("model").path("multimodalSource").asText());
         assertTrue(savedResult.path("model").path("selected").asBoolean());
+        assertEquals(3, savedResult.path("model").path("costStars").asInt());
+        assertEquals(8, savedResult.path("model").path("performanceStars").asInt());
+        assertEquals("manual", savedResult.path("model").path("costStarsSource").asText());
+        assertEquals("manual", savedResult.path("model").path("performanceStarsSource").asText());
         String preferenceText = Files.readString(WORK_ROOT.resolve(".aether/models/model-preferences.json"));
         assertTrue(preferenceText.contains("\"contextLength\" : 4096"));
         assertTrue(preferenceText.contains("\"multimodal\" : false"));
         assertTrue(preferenceText.contains("\"selected\" : true"));
+        assertTrue(preferenceText.contains("\"costStars\" : 3"));
+        assertTrue(preferenceText.contains("\"performanceStars\" : 8"));
 
         JsonNode overview = MAPPER.readTree(send("GET", "/api/v1/models", null).body());
         JsonNode provider = null;
@@ -269,6 +281,9 @@ class ModelApiIntegrationTest {
         assertFalse(model.path("multimodal").asBoolean(true));
         assertTrue(model.path("autoInputModalities").toString().contains("image"));
         assertTrue(model.path("selected").asBoolean());
+        assertEquals(3, model.path("costStars").asInt());
+        assertEquals(8, model.path("performanceStars").asInt());
+        assertEquals("manual", model.path("costStarsSource").asText());
 
         ModelCatalogService reloaded = new ModelCatalogService(new WorkRoot(WORK_ROOT.toString()), MAPPER,
                 "http://192.168.88.1:18080/v1", "http://127.0.0.1:18080/v1", "basalt-local");
@@ -282,6 +297,10 @@ class ModelApiIntegrationTest {
         assertFalse(reloadedModel.path("multimodal").asBoolean(true));
         assertEquals("manual", reloadedModel.path("multimodalSource").asText());
         assertTrue(reloadedModel.path("selected").asBoolean());
+        assertEquals(3, reloadedModel.path("costStars").asInt());
+        assertEquals(8, reloadedModel.path("performanceStars").asInt());
+        assertEquals("manual", reloadedModel.path("costStarsSource").asText());
+        assertEquals("manual", reloadedModel.path("performanceStarsSource").asText());
 
         Map<String, Object> selectionOnly = new LinkedHashMap<>();
         selectionOnly.put("modelId", "stub-vision");
@@ -292,6 +311,8 @@ class ModelApiIntegrationTest {
         assertFalse(selectionModel.path("selected").asBoolean(true));
         assertEquals(4096, selectionModel.path("contextLength").asInt(), "selection-only update must preserve contextLength");
         assertFalse(selectionModel.path("multimodal").asBoolean(true), "selection-only update must preserve multimodal");
+        assertEquals(3, selectionModel.path("costStars").asInt(), "selection-only update must preserve costStars");
+        assertEquals(8, selectionModel.path("performanceStars").asInt(), "selection-only update must preserve performanceStars");
 
         Map<String, Object> selectAgain = new LinkedHashMap<>();
         selectAgain.put("modelId", "stub-vision");
@@ -310,6 +331,21 @@ class ModelApiIntegrationTest {
         assertTrue(resetModel.path("multimodal").asBoolean(false));
         assertEquals("provider", resetModel.path("multimodalSource").asText());
         assertTrue(resetModel.path("selected").asBoolean(), "resetting auto capabilities must preserve chat selection");
+        assertEquals(3, resetModel.path("costStars").asInt(), "resetting auto capabilities must preserve manual costStars");
+        assertEquals(8, resetModel.path("performanceStars").asInt());
+
+        Map<String, Object> resetStars = new LinkedHashMap<>();
+        resetStars.put("modelId", "stub-vision");
+        resetStars.put("costStars", null);
+        resetStars.put("performanceStars", null);
+        HttpResponse<String> resetStarsResponse = send("PUT", "/api/v1/models/providers/pref-src/model-preferences", resetStars);
+        assertEquals(200, resetStarsResponse.statusCode(), resetStarsResponse.body());
+        JsonNode resetStarsModel = MAPPER.readTree(resetStarsResponse.body()).path("model");
+        assertEquals(5, resetStarsModel.path("costStars").asInt());
+        assertEquals(5, resetStarsModel.path("performanceStars").asInt());
+        assertEquals("default", resetStarsModel.path("costStarsSource").asText());
+        assertEquals("default", resetStarsModel.path("performanceStarsSource").asText());
+        assertTrue(resetStarsModel.path("selected").asBoolean(), "reset must preserve chat selection");
     }
 
     @Test
@@ -351,8 +387,11 @@ class ModelApiIntegrationTest {
         assertEquals(65536, legacyModel.path("autoContextLength").asInt());
         assertEquals("manual", legacyModel.path("contextLengthSource").asText());
         assertTrue(legacyModel.path("selected").asBoolean(), "the preview discovered all models as chat options");
+        assertEquals(5, legacyModel.path("costStars").asInt(), "legacy preferences without stars must default to 5");
+        assertEquals(5, legacyModel.path("performanceStars").asInt());
+        assertEquals("default", legacyModel.path("costStarsSource").asText());
         String migratedPreferences = Files.readString(models.resolve("model-preferences.json"));
-        assertTrue(migratedPreferences.contains("\"version\" : 2"));
+        assertTrue(migratedPreferences.contains("\"version\" : 3"));
         assertTrue(migratedPreferences.contains("\"selected\" : true"));
     }
 

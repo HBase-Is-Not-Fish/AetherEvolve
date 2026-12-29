@@ -48,7 +48,7 @@ const buildPlugins = [
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">当前核心版本</dt>
-              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.5.2</code>（Chat Lite 多轮聊天与模型源配置预览，早期开发验证中）</dd>
+              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.6.0</code>（模型成本/性能星与 Auto 复杂度路由样板，累计 Chat Lite；早期开发验证中）</dd>
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">作者</dt>

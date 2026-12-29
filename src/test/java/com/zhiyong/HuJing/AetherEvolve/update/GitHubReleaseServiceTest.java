@@ -36,7 +36,7 @@ class GitHubReleaseServiceTest {
             String json = """
                     [
                       {"tag_name":"v0.1.0.0","name":"Observability preview","draft":false,"prerelease":true,"html_url":"https://github.com/acme/aether/releases/tag/v0.1.0.0","published_at":"2026-12-28T00:00:00Z","body":"Source-only preview notes","assets":[]},
-                      {"tag_name":"v0.0.6.0","name":"DAG follow-up","draft":false,"prerelease":false,"html_url":"https://github.com/acme/aether/releases/tag/v0.0.6.0","published_at":"2026-12-27T00:00:00Z","body":"Compiled release notes","assets":[{"name":"aether-evolve-0.0.6.0.zip","browser_download_url":"https://github.com/acme/aether/releases/download/v0.0.6.0/aether-evolve-0.0.6.0.zip","size":123456,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
+                      {"tag_name":"v0.0.7.0","name":"DAG follow-up","draft":false,"prerelease":false,"html_url":"https://github.com/acme/aether/releases/tag/v0.0.7.0","published_at":"2026-12-27T00:00:00Z","body":"Compiled release notes","assets":[{"name":"aether-evolve-0.0.7.0.zip","browser_download_url":"https://github.com/acme/aether/releases/download/v0.0.7.0/aether-evolve-0.0.7.0.zip","size":123456,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
                       {"tag_name":"v0.0.3.0","name":"Update center","draft":false,"prerelease":true,"html_url":"https://github.com/acme/aether/releases/tag/v0.0.3.0","published_at":"2026-12-26T00:00:00Z","body":"Current candidate full release notes","assets":[{"name":"aether-evolve-0.0.3.0.zip","browser_download_url":"https://github.com/acme/aether/releases/download/v0.0.3.0/aether-evolve-0.0.3.0.zip","size":42000000,"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]},
                       {"tag_name":"v0.0.2.0","name":"DAG","draft":false,"prerelease":true,"html_url":"https://github.com/acme/aether/releases/tag/v0.0.2.0","published_at":"2026-12-26T00:00:00Z","body":"Source-only DAG notes","assets":[]},
                       {"tag_name":"v9.9.9.9","name":"Draft must be hidden","draft":true,"prerelease":false,"html_url":"https://github.com/acme/aether/releases/tag/v9.9.9.9","assets":[{"name":"aether-evolve-9.9.9.9.zip","browser_download_url":"https://example.invalid/x.zip","size":1,"digest":""}]},
@@ -66,10 +66,10 @@ class GitHubReleaseServiceTest {
         assertFalse((Boolean) first.get("cached"));
         assertEquals("acme/aether", first.get("repository"));
         Map<String, Object> latestCompiled = (Map<String, Object>) first.get("latestCompiled");
-        assertEquals("0.0.6.0", latestCompiled.get("version"));
+        assertEquals("0.0.7.0", latestCompiled.get("version"));
         assertEquals(Boolean.TRUE, latestCompiled.get("compiled"));
         Map<String, Object> asset = (Map<String, Object>) latestCompiled.get("packageAsset");
-        assertEquals("aether-evolve-0.0.6.0.zip", asset.get("name"));
+        assertEquals("aether-evolve-0.0.7.0.zip", asset.get("name"));
         assertEquals("a".repeat(64), asset.get("sha256"));
         assertEquals(Boolean.TRUE, first.get("updateAvailable"));
         assertEquals(2, ((java.util.List<?>) first.get("compiledReleases")).size());

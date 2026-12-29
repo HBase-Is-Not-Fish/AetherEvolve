@@ -32,6 +32,7 @@ import ChatMessageContent from './components/ChatMessageContent.vue';
 defineOptions({ name: 'AetherChatPage' });
 
 interface ModelOption {
+  auto?: boolean;
   key: string;
   model: ModelCapabilityView;
   modelId: string;
@@ -67,6 +68,7 @@ interface TrimResult {
 
 const ACTIVE_KEY = 'aether.chat.active.v2';
 const MODEL_KEY = 'aether.chat.model.v2';
+const AUTO_KEY = '__auto__';
 const MAX_IMAGES = 6;
 const MAX_IMAGE_DIMENSION = 1600;
 const MAX_IMAGE_DATA_URL_LENGTH = 6_600_000;
@@ -160,12 +162,27 @@ const modelOptions = computed<ModelOption[]>(() => {
   }
   return options;
 });
-const selectedOption = computed(() => modelOptions.value.find((option) => option.key === selectedKey.value) ?? null);
+const autoFallbackOption = computed(() => modelOptions.value[0] ?? null);
+const selectedOption = computed<ModelOption | null>(() => {
+  if (selectedKey.value === AUTO_KEY) {
+    const fallback = autoFallbackOption.value;
+    return fallback ? { ...fallback, key: AUTO_KEY, auto: true } : null;
+  }
+  return modelOptions.value.find((option) => option.key === selectedKey.value) ?? null;
+});
 const selectedMeta = computed(() => {
   const option = selectedOption.value;
   if (!option) return '';
+  if (option.auto) {
+    return `默认目标 ${option.providerName} / ${option.modelId} · 简单任务取成本星最低，复杂任务取性能星最高；手选具体模型即锁定该模型`;
+  }
   return `输入上限 ${formatContextLength(option.model.contextLength)} · ${option.model.multimodal ? '支持图片输入' : '文本输入'}`;
 });
+function selectedOptionLabel() {
+  const option = selectedOption.value;
+  if (!option) return '';
+  return option.auto ? 'Auto · 自动路由' : `${option.providerName} / ${option.modelId}`;
+}
 
 function summaryOfDetail(detail: ChatConversationDetail): ChatConversationSummary {
   return {
@@ -269,8 +286,13 @@ async function loadModels() {
   try {
     const data = await getModelsOverview();
     overview.value = data;
-    if (!modelOptions.value.some((option) => option.key === selectedKey.value)) {
-      selectedKey.value = modelOptions.value[0]?.key ?? '';
+    if (selectedKey.value === AUTO_KEY) {
+      if (modelOptions.value.length === 0) {
+        selectedKey.value = '';
+        writeStored(MODEL_KEY, '');
+      }
+    } else if (!modelOptions.value.some((option) => option.key === selectedKey.value)) {
+      selectedKey.value = modelOptions.value.length > 0 ? AUTO_KEY : '';
       writeStored(MODEL_KEY, selectedKey.value);
     }
   } catch (error) {
@@ -693,6 +715,8 @@ function buildSyncPatch(): ChatMessagePatch | null {
     durationMs: message.durationMs ?? null,
     error: message.error ?? null,
     errorCode: message.errorCode ?? null,
+    model: message.model ?? undefined,
+    providerId: message.providerId ?? undefined,
     reasoning: message.reasoning ?? null,
     status: message.status,
     usage: message.usage ?? null,
@@ -762,6 +786,13 @@ function processSseBlock(block: string, message: ServerChatMessage) {
   } else if (event === 'response') {
     if (typeof payload.durationMs === 'number') message.durationMs = payload.durationMs;
     if (payload.usage) message.usage = payload.usage;
+    const routing = payload.routing;
+    if (routing && typeof routing.selectedModel === 'string' && routing.selectedModel) {
+      message.model = routing.selectedModel;
+    }
+    if (routing && typeof routing.selectedProviderId === 'string' && routing.selectedProviderId) {
+      message.providerId = routing.selectedProviderId;
+    }
     scheduleSync();
   } else if (event === 'done') {
     if (typeof payload.callId === 'string') message.callId = payload.callId;
@@ -898,7 +929,7 @@ async function send() {
       method: 'POST',
       headers,
       signal: controller.signal,
-      body: JSON.stringify({ model: option.modelId, messages: trimmed.messages, stream: true }),
+      body: JSON.stringify({ model: option.modelId, messages: trimmed.messages, stream: true, ...(option.auto ? { routing: 'auto' } : {}) }),
     });
     if (!response.ok) {
       let body: any = null;
@@ -1007,7 +1038,7 @@ onBeforeUnmount(() => {
 <template>
   <Page
     title="聊天"
-    description="Chat Lite 体验预览 · 服务器 SQLite 历史（按用户隔离）· 支持 Ctrl+V / 拖拽多图 · AI 回复安全 Markdown 渲染"
+    description="Chat Lite 体验预览 · 服务器 SQLite 历史（按用户隔离）· 支持 Ctrl+V / 拖拽多图 · AI 回复安全 Markdown 渲染 · 右下角可选 Auto 自动路由或锁定具体模型"
     auto-content-height
     content-class="p-0"
   >
@@ -1306,6 +1337,7 @@ onBeforeUnmount(() => {
                     @change="onModelChange"
                   >
                     <option v-if="modelOptions.length === 0" value="">暂无已加入聊天的模型</option>
+                    <option v-else :value="AUTO_KEY">Auto · 按复杂度自动路由</option>
                     <optgroup
                       v-for="provider in selectedProviders"
                       :key="provider.id"
@@ -1322,7 +1354,7 @@ onBeforeUnmount(() => {
                   </select>
                 </div>
                 <div v-if="selectedOption" class="text-[11px] text-muted-foreground">
-                  {{ selectedOption.providerName }} / {{ selectedOption.modelId }} · {{ selectedMeta }}
+                  {{ selectedOptionLabel() }} · {{ selectedMeta }}
                 </div>
               </div>
             </div>

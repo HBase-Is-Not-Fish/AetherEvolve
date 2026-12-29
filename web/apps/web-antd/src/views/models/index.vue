@@ -19,11 +19,13 @@ defineOptions({ name: 'AetherModelsPage' });
 
 interface ModelEditForm {
   autoContext: boolean;
+  costStars: number;
   contextError: string;
   contextText: string;
   contextValue: number;
   error: string;
   multimodal: boolean;
+  performanceStars: number;
 }
 
 interface ProviderForm {
@@ -83,11 +85,13 @@ const form = reactive<ProviderForm>({
 });
 const modelForm = reactive<ModelEditForm>({
   autoContext: true,
+  costStars: 5,
   contextError: '',
   contextText: '',
   contextValue: CONTEXT_MIN,
   error: '',
   multimodal: false,
+  performanceStars: 5,
 });
 
 function modelKey(providerId: string, modelId: string) {
@@ -97,6 +101,16 @@ function modelKey(providerId: string, modelId: string) {
 function clampContext(value: number) {
   const numeric = Number.isFinite(value) ? value : CONTEXT_DEFAULT;
   return Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, Math.round(numeric)));
+}
+
+function clampStar(value: unknown) {
+  const numeric = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 5;
+  return Math.min(10, Math.max(1, numeric));
+}
+
+function starRow(value: number) {
+  const stars = clampStar(value);
+  return `${'★'.repeat(stars)}${'☆'.repeat(10 - stars)}`;
 }
 
 function formatCapacity(value: number) {
@@ -156,6 +170,8 @@ function openModelEditor(provider: ModelProviderView, model: ModelCapabilityView
   const manual = model.contextLengthSource === 'manual' && typeof model.contextLength === 'number';
   modelForm.autoContext = !manual;
   modelForm.multimodal = Boolean(model.multimodal);
+  modelForm.costStars = clampStar(model.costStars);
+  modelForm.performanceStars = clampStar(model.performanceStars);
   clearModelFormErrors();
   if (manual) {
     modelForm.contextValue = model.contextLength as number;
@@ -260,7 +276,12 @@ function modelRowImageLabel(model: ModelCapabilityView) {
 }
 
 function modelRowSummary(model: ModelCapabilityView) {
-  return `${modelRowContextLabel(model)} · ${modelRowImageLabel(model)}`;
+  return `${modelRowContextLabel(model)} · ${modelRowImageLabel(model)} · 成本 ${clampStar(model.costStars)}/10 · 性能 ${clampStar(model.performanceStars)}/10`;
+}
+
+function starSourceLabel(model: ModelCapabilityView, field: 'costStarsSource' | 'performanceStarsSource') {
+  if (model[field] === 'manual') return '手动登记';
+  return '默认估值（可在弹窗内调整）';
 }
 
 function setMultimodalDraft(event: Event) {
@@ -411,13 +432,16 @@ async function saveModelEditor() {
   const contextLength = modelForm.autoContext ? null : modelForm.contextValue;
   const autoMultimodal = Boolean(model.autoMultimodal);
   const multimodalOverride = modelForm.multimodal === autoMultimodal ? null : modelForm.multimodal;
+  const starsPatch: { costStars?: number; performanceStars?: number } = {};
+  if (clampStar(model.costStars) !== modelForm.costStars) starsPatch.costStars = clampStar(modelForm.costStars);
+  if (clampStar(model.performanceStars) !== modelForm.performanceStars) starsPatch.performanceStars = clampStar(modelForm.performanceStars);
   savingModelSettings.value = true;
   modelForm.error = '';
   pageError.value = '';
   notice.value = '';
   try {
-    await saveModelPreference(provider.id, model.id, { contextLength, multimodal: multimodalOverride });
-    notice.value = `已保存模型 ${model.id} 的输入上下文与图片输入设置；是否加入聊天仍由列表勾选单独控制。`;
+    await saveModelPreference(provider.id, model.id, { contextLength, multimodal: multimodalOverride, ...starsPatch });
+    notice.value = `已保存模型 ${model.id} 的输入上下文、图片输入与成本/性能星设置；是否加入聊天仍由列表勾选单独控制。`;
     modelEditorOpen.value = false;
     editingModel.value = null;
     await loadOverview();
@@ -456,7 +480,7 @@ onMounted(async () => {
 <template>
   <Page
     title="模型"
-    description="配置 OpenAI 兼容模型源，拉取后由你勾选要加入聊天的模型；模型卡片保持紧凑，点击“编辑模型”在弹窗中用滑块和输入框配置输入上下文上限。输出长度不在本页设置。"
+    description="配置 OpenAI 兼容模型源，拉取后由你勾选要加入聊天的模型；模型卡片保持紧凑，点击“编辑模型”在弹窗中配置输入上下文上限、图片输入与 1–10 星成本/性能（Auto 路由按星级选最便宜/最强）。输出长度不在本页设置。"
   >
     <template #extra>
       <div class="flex flex-wrap items-center gap-2">
@@ -850,8 +874,61 @@ onMounted(async () => {
             </div>
           </div>
 
+          <div class="rounded-lg border border-border bg-background-deep/50 p-3">
+            <div class="text-xs font-medium text-foreground">模型成本与性能（1–10 星，仅供路由选择）</div>
+            <div class="mt-1 text-[11px] leading-5 text-muted-foreground">
+              星越高：成本越贵、性能越强。内置路由按任务复杂度选择——简单任务取成本星最低的候选，复杂任务取性能星最高的候选。星级是你登记的偏好，不代替 Token 费用估算。
+            </div>
+            <div class="mt-3 space-y-3">
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label for="model-cost-stars" class="text-xs text-foreground">成本</label>
+                  <span class="font-mono text-[11px] text-primary" data-cost-stars-value>{{ modelForm.costStars }} / 10 · {{ starRow(modelForm.costStars) }}</span>
+                </div>
+                <input
+                  id="model-cost-stars"
+                  v-model.number="modelForm.costStars"
+                  type="range"
+                  min="1"
+                  max="10"
+                  step="1"
+                  class="mt-2 h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="savingModelSettings"
+                  aria-label="模型成本星级（1-10，越高越贵）"
+                  :aria-valuetext="`成本 ${modelForm.costStars} / 10 星`"
+                />
+                <div class="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                  <span>1 · 便宜</span><span>10 · 昂贵</span>
+                </div>
+                <div class="mt-0.5 text-[11px] text-muted-foreground">当前：{{ starSourceLabel(editingModel.model, 'costStarsSource') }} · 默认 {{ editingModel.model.costStars ?? 5 }} → 现在 {{ modelForm.costStars }}</div>
+              </div>
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label for="model-performance-stars" class="text-xs text-foreground">性能</label>
+                  <span class="font-mono text-[11px] text-primary" data-performance-stars-value>{{ modelForm.performanceStars }} / 10 · {{ starRow(modelForm.performanceStars) }}</span>
+                </div>
+                <input
+                  id="model-performance-stars"
+                  v-model.number="modelForm.performanceStars"
+                  type="range"
+                  min="1"
+                  max="10"
+                  step="1"
+                  class="mt-2 h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="savingModelSettings"
+                  aria-label="模型性能星级（1-10，越高越强）"
+                  :aria-valuetext="`性能 ${modelForm.performanceStars} / 10 星`"
+                />
+                <div class="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                  <span>1 · 较弱</span><span>10 · 最强</span>
+                </div>
+                <div class="mt-0.5 text-[11px] text-muted-foreground">当前：{{ starSourceLabel(editingModel.model, 'performanceStarsSource') }} · 默认 {{ editingModel.model.performanceStars ?? 5 }} → 现在 {{ modelForm.performanceStars }}</div>
+              </div>
+            </div>
+          </div>
+
           <div class="rounded-md border border-border bg-background-deep px-3 py-2 text-[11px] leading-5 text-muted-foreground">
-            “恢复自动识别”只重置输入上下文与图片输入选项，不改变列表里的“加入聊天”选择。输出长度不设置，避免异常截断。
+            “恢复自动识别”只重置输入上下文与图片输入选项，不改变成本/性能星与列表里的“加入聊天”选择。输出长度不设置，避免异常截断。
           </div>
         </div>
 

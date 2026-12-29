@@ -7,7 +7,7 @@
 
 ## 现在就能看到什么
 
-截至 2026-12-29，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，`0.0.5.0` 引入极简 Token 记录与计价策略，`0.0.5.1` 引入统一执行观测地基（O0），源码继续推进到 **`0.0.5.2`：Chat Lite 多轮聊天与模型源配置预览**。项目仍在早期，不是稳定发行版。
+截至 2026-12-29，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，`0.0.5.0` 引入极简 Token 记录与计价策略，`0.0.5.1` 引入统一执行观测地基（O0），`0.0.5.2` 引入 Chat Lite 多轮聊天与模型源配置预览，源码继续推进到 **`0.0.6.0`：模型成本/性能星与 Auto 复杂度路由样板**。项目仍在早期，不是稳定发行版。
 
 现在已有：
 
@@ -25,12 +25,13 @@
 - **极简 Token 记录与计价策略（`0.0.5.0`）**：核心内置 SQLite Token 账本（`<workRoot>/.aether/state.sqlite`，WAL），只要模型调用已解析到 provider，成功/失败/取消都会强制入账；usage 缺失保持未知而不是伪造为 0。账本按 provider、模型、任务、会话、功能与调用者归因，重复 callId 幂等。`PricingPolicy` 是单 active 的可插拔计价槽，内置可配置价目表保底；插件异常、超时、非法结果或币种不符会回退内置价目表且不影响模型调用，每次调用保存当时的价格快照。`GET /api/v1/observability/tokens` 支持分钟/小时/日/周/月/年/总计七种粒度，模型列表、图例与序列全部由账本动态生成。Vben“概览→分析页”以 ECharts 展示趋势、模型占比、输入/输出构成和明细表，重启应用后历史统计仍从 SQLite 恢复。仓库包含可编译的 [`pricing-sample`](examples/plugins/pricing-sample/README.md) 参考插件。
 - **统一执行观测地基（O0，`0.0.5.1`）**：新增版本化 `schemaVersion=1` 事件信封与 `execution_events` 追加式 SQLite 表（schema 版本 3）；DAG Attempt、工具调用和模型调用在开始/终态写入 start/terminal 元数据事件，通过 task/session/planRevision/node/attempt/callId/toolCallId 与 causation/correlation 关联。只读 API `GET /api/v1/execution/events` 支持按 task/session 等过滤与游标分页；`/timeline` 从事件重建操作视图，started 无终态显示 `unknown/terminal_missing`，缺失 ID 显示 `unlinked`；`/health` 暴露契约、缺口与事件写入失败计数。事件不复制提示词正文、工具参数/输出或 SK；不改 Token 账本、计价、DAG 状态与现有分析页。历史 0.0.5.0 之前的逐次记录暂不回填，完整运营台与上下文/Worker 投影仍属 O1–O5。
 - **Chat Lite 体验预览（`0.0.5.2`）**：Vben 新增“聊天”和“模型”页面。聊天页支持多轮文字/图片对话、SSE 流式输出、停止生成、新建/切换/删除会话、**服务器 SQLite 历史**（按 `user_id` 隔离，开源版当前单用户）、Token 用量/耗时显示和输入区右下角模型选择；用户消息头像在右、AI 响应头像在左。输入框支持 **Ctrl+V 粘贴或拖拽多张图片**（单条最多 6 张），预览/移除后以 OpenAI 多模态 `content` parts 发送；回复正文用无 `v-html` 的安全 Markdown → Vue VNode 渲染。模型页可添加/编辑/删除 OpenAI 兼容模型源，按当前策略明文显示/保存 SK；内置 `basalt-local` 作为样板**可编辑但不可删除**。拉取模型清单后新模型默认不加入聊天，由用户逐项勾选；模型列表用紧凑行展示摘要，详细配置在“编辑模型”弹窗中完成：输入框支持 `256K`/`1M` 简写或精确 token 数（留空=Auto），滑块手动范围 `128K`–`2M` 并与输入框双向同步，另有 `128K`/`256K`/`512K`/`1M`/`Auto` 预设；**不设置输出长度**，输入上限用于发前裁剪较早历史。聊天仍走 `/api/v1/models/chat`、Token 账本与 O0 模型事件，并携带 `X-Aether-Session-Id` 归因；模型目录、选择/能力偏好持久化到 `<workRoot>/.aether/models/`，聊天历史与图片存到 `<workRoot>/.aether/chat/chat.sqlite`。本预览不包含工具调用/ReAct/DAG/长期记忆/摘要式上下文压缩/MCP 或商业版多用户 RBAC，详见[聊天与模型源](docs/chat-and-models.md)。
+- **Auto 复杂度路由样板与模型成本/性能星（`0.0.6.0`）**：模型“编辑模型”弹窗新增 **成本** 与 **性能** 两个 1–10 星滑块（全部模型默认 5/5，用户自行登记最便宜/最强，星级保存进模型偏好并可用于 API）。聊天页下拉框新增 **Auto · 按复杂度自动路由**，手选具体模型则**锁定该模型**并绕过路由（`routing=locked`，默认行为）。Auto 使用内置确定性复杂度样板：有工具/图片、文本超阈值、消息数超阈值或命中复杂意图关键词 → 复杂；否则简单。简单取**成本星最低**的候选，复杂取**性能星最高**的候选；并列依次偏好性能/成本、默认目标与候选顺序，**全 5/5 或并列时保持默认目标、不随机改投**；同一 `basalt-local` 源内多个模型也按此选择。阈值/关键词可通过 `GET/PUT /api/v1/routing` 热更新。新增单 active 排他的 `ModelRouter` 插件槽（官方参考样例 `taiyan.official.complexity-router`，可停用/替换；插件异常/超时/非法目标回退内置复杂度决策），Token 账本/计价/O0 事件与聊天实际模型显示均按最终目标记录；路由不是唯一机制，锁模型、用内置 Auto 或换自定义插件都由用户决定。详见[聊天与模型源](docs/chat-and-models.md)与[插件文档](docs/plugins/README.md)。
 
 还没做到：
 
-- 没有发布稳定版本；`0.0.5.2` 仍在开发验证中。已有模型接入、持久 Token 账本、估算成本与分析图表、统一执行观测地基（O0），以及带服务器历史、多图输入、安全 Markdown 和发前输入预算裁剪的 Chat Lite 预览；但尚无动态多源模型路由、完整上下文/Worker 运营台、完整运营者聊天工作台/ReAct、摘要式上下文压缩、多用户 RBAC 或长期记忆。
+- 没有发布稳定版本；`0.0.6.0` 仍在开发验证中。已有模型接入、持久 Token 账本、估算成本与分析图表、统一执行观测地基（O0）、带服务器历史/多图/安全 Markdown 的 Chat Lite，以及按成本/性能星与复杂度选择的内置 Auto 路由样板与 `ModelRouter` 插件槽；但 Auto 仍只是确定性启发式样板，尚无学习型/健康度/跨请求熔断加权等复杂多源策略，也尚无完整上下文/Worker 运营台、完整运营者聊天工作台/ReAct、摘要式上下文压缩、多用户 RBAC 或长期记忆。
 - 还没有递归式自我改进、自主改码、影子接班或自动增殖的完整闭环。
-- 插件宿主目前只支持受信任的 Java 进程内 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`；`ModelRouter`/UI等其余槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
+- 插件宿主目前支持受信任的 Java 进程内 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`；`ModelRouter` 的参考样例只能按宿主提供的复杂度提示与星级确定性选择，不接收提示词正文、不维护熔断状态。UI 插件等其他槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
 
 ## 从源码构建与运行
 
@@ -41,7 +42,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.6.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 完整的构建、运行、API、测试命令、默认样板账号与当前安全限制见[快速开始](docs/getting-started.md)。也可以直接运行公开脚本 `scripts\build.ps1`（Windows）或 `scripts/build.sh`（Linux）。

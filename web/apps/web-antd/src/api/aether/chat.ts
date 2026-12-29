@@ -68,6 +68,8 @@ export interface ChatMessagePatch {
   durationMs?: null | number;
   error?: null | string;
   errorCode?: null | string;
+  model?: string;
+  providerId?: string;
   reasoning?: null | string;
   status?: ChatMessageStatus;
   usage?: ChatUsage | null;

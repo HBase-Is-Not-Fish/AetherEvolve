@@ -101,6 +101,7 @@ public class ModelController {
             response.put("durationMs", execution.durationMs());
             response.put("response", execution.response());
             response.put("usage", execution.response().usage());
+            response.put("routing", execution.routing());
             return response;
         }
         SseEmitter emitter = new SseEmitter(0L);
@@ -139,6 +140,7 @@ public class ModelController {
                 finalEvent.put("durationMs", execution.durationMs());
                 finalEvent.put("response", execution.response());
                 finalEvent.put("usage", execution.response().usage());
+                finalEvent.put("routing", execution.routing());
                 send(emitter, "response", finalEvent);
                 send(emitter, "done", Map.of("callId", callId));
                 emitter.complete();

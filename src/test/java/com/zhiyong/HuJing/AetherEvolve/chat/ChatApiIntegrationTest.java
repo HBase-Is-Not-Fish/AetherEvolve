@@ -175,6 +175,8 @@ class ChatApiIntegrationTest {
         patch.put("reasoning", "整理回答结构");
         patch.put("status", "done");
         patch.put("callId", "mc-chat-history");
+        patch.put("model", "routed-model");
+        patch.put("providerId", "routed-provider");
         patch.put("durationMs", 321);
         patch.put("usage", Map.of("promptTokens", 20, "completionTokens", 8, "totalTokens", 28));
         patch.put("error", null);
@@ -188,6 +190,8 @@ class ChatApiIntegrationTest {
         assertEquals("整理回答结构", savedMessage.path("reasoning").asText());
         assertEquals(28, savedMessage.path("usage").path("totalTokens").asInt());
         assertEquals(321, savedMessage.path("durationMs").asLong());
+        assertEquals("routed-model", savedMessage.path("model").asText());
+        assertEquals("routed-provider", savedMessage.path("providerId").asText());
 
         JsonNode list = MAPPER.readTree(send("GET", "/api/v1/chat/conversations", null).body()).path("conversations");
         JsonNode listed = null;
@@ -206,6 +210,8 @@ class ChatApiIntegrationTest {
             ChatMessage persistedAssistant = persisted.messages().get(1);
             assertEquals("done", persistedAssistant.status());
             assertEquals("## 标题\n\n- 项目一\n- 项目二", persistedAssistant.content());
+            assertEquals("routed-model", persistedAssistant.model());
+            assertEquals("routed-provider", persistedAssistant.providerId());
             assertEquals(1, persisted.messages().get(0).attachments().size());
             assertEquals(TINY_PNG, persisted.messages().get(0).attachments().get(0).dataUrl());
 

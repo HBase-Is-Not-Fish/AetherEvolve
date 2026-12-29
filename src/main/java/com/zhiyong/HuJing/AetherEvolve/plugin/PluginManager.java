@@ -40,9 +40,11 @@ import com.zhiyong.HuJing.AetherEvolve.plugin.api.TaiyanPlugin;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolDescriptor;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ToolProvider;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelProvider;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelRouter;
 import com.zhiyong.HuJing.AetherEvolve.plugin.api.PricingPolicy;
 import com.zhiyong.HuJing.AetherEvolve.model.ModelProviderRegistry;
 import com.zhiyong.HuJing.AetherEvolve.pricing.PricingPolicyRegistry;
+import com.zhiyong.HuJing.AetherEvolve.routing.ModelRouterRegistry;
 
 /**
  * @Author 虎鲸不是鱼
@@ -57,6 +59,7 @@ public class PluginManager {
     private final ToolRegistry registry;
     private final ModelProviderRegistry modelRegistry;
     private final PricingPolicyRegistry pricingRegistry;
+    private final ModelRouterRegistry modelRouterRegistry;
     private final ToolInvocationService invocations;
     private final Map<String, InstalledVersion> installed = new LinkedHashMap<>();
     private final Map<String, ActivePlugin> active = new ConcurrentHashMap<>();
@@ -64,12 +67,14 @@ public class PluginManager {
     private final List<Map<String, Object>> tombstones = new ArrayList<>();
 
     public PluginManager(WorkRoot workRoot, ObjectMapper mapper, ToolRegistry registry, ModelProviderRegistry modelRegistry,
-                         PricingPolicyRegistry pricingRegistry, ToolInvocationService invocations) {
+                         PricingPolicyRegistry pricingRegistry, ModelRouterRegistry modelRouterRegistry,
+                         ToolInvocationService invocations) {
         this.workRoot = workRoot;
         this.mapper = mapper;
         this.registry = registry;
         this.modelRegistry = modelRegistry;
         this.pricingRegistry = pricingRegistry;
+        this.modelRouterRegistry = modelRouterRegistry;
         this.invocations = invocations;
     }
 
@@ -172,20 +177,24 @@ public class PluginManager {
             List<ToolProvider> providers = context.activeProviders();
             List<ModelProvider> modelProviders = context.activeModelProviders();
             List<PricingPolicy> pricingPolicies = context.activePricingPolicies();
-            if (providers.isEmpty() && modelProviders.isEmpty() && pricingPolicies.isEmpty()) {
-                throw new IllegalArgumentException("插件未注册任何 ToolProvider、ModelProvider 或 PricingPolicy");
+            List<ModelRouter> modelRouters = context.activeModelRouters();
+            if (providers.isEmpty() && modelProviders.isEmpty() && pricingPolicies.isEmpty() && modelRouters.isEmpty()) {
+                throw new IllegalArgumentException("插件未注册任何 ToolProvider、ModelProvider、PricingPolicy 或 ModelRouter");
             }
             Set<String> actualToolNames = new LinkedHashSet<>(providerNames(providers));
             Set<String> actualModelNames = new LinkedHashSet<>(modelProviderNames(modelProviders));
             Set<String> actualPricingNames = new LinkedHashSet<>(pricingPolicyNames(pricingPolicies));
+            Set<String> actualRouterNames = new LinkedHashSet<>(modelRouterNames(modelRouters));
             if ((!manifest.declaredSlots().contains("ToolProvider") && !actualToolNames.isEmpty())
                     || (!manifest.declaredSlots().contains("ModelProvider") && !actualModelNames.isEmpty())
-                    || (!manifest.declaredSlots().contains("PricingPolicy") && !actualPricingNames.isEmpty())) {
+                    || (!manifest.declaredSlots().contains("PricingPolicy") && !actualPricingNames.isEmpty())
+                    || (!manifest.declaredSlots().contains("ModelRouter") && !actualRouterNames.isEmpty())) {
                 throw new IllegalArgumentException("manifest slots 与已注册扩展槽不一致");
             }
             if ((manifest.declaredSlots().contains("ToolProvider") && actualToolNames.isEmpty())
                     || (manifest.declaredSlots().contains("ModelProvider") && actualModelNames.isEmpty())
-                    || (manifest.declaredSlots().contains("PricingPolicy") && actualPricingNames.isEmpty())) {
+                    || (manifest.declaredSlots().contains("PricingPolicy") && actualPricingNames.isEmpty())
+                    || (manifest.declaredSlots().contains("ModelRouter") && actualRouterNames.isEmpty())) {
                 throw new IllegalArgumentException("manifest slots 声明的扩展槽未注册任何实现");
             }
             if (manifest.declaredToolKeys() != null && !actualToolNames.equals(manifest.declaredToolKeys())) {
@@ -197,13 +206,18 @@ public class PluginManager {
             if (manifest.declaredPricingKeys() != null && !actualPricingNames.equals(manifest.declaredPricingKeys())) {
                 throw new IllegalArgumentException("manifest slots.keys 与实际注册计价策略不一致");
             }
+            if (manifest.declaredRouterKeys() != null && !actualRouterNames.equals(manifest.declaredRouterKeys())) {
+                throw new IllegalArgumentException("manifest slots.keys 与实际注册路由策略不一致");
+            }
             registry.activateGeneration(pluginId, version, generation, providers);
             modelRegistry.activateGeneration(pluginId, generation, modelProviders);
             pricingRegistry.activateGeneration(pluginId, version, generation, pricingPolicies);
+            modelRouterRegistry.activateGeneration(pluginId, version, generation, modelRouters);
             ActivePlugin newActive = new ActivePlugin(manifest, instance, context, loader, generation);
             context.commit(provider -> registry.removeProvider(pluginId, provider),
                     provider -> modelRegistry.removeProvider(pluginId, provider),
-                    provider -> pricingRegistry.removeProvider(pluginId, provider));
+                    provider -> pricingRegistry.removeProvider(pluginId, provider),
+                    provider -> modelRouterRegistry.removeProvider(pluginId, provider));
             active.put(pluginId, newActive);
             desired.put(pluginId, new Desired(version, effective));
             target.state = "active";
@@ -211,6 +225,7 @@ public class PluginManager {
             target.tools = providerNames(providers);
             target.models = modelProviderNames(modelProviders);
             target.pricingPolicies = pricingPolicyNames(pricingPolicies);
+            target.routers = modelRouterNames(modelRouters);
             for (InstalledVersion entry : installed.values()) {
                 if (entry.id.equals(pluginId) && !entry.version.equals(version) && !"invalid".equals(entry.state)) {
                     entry.state = "validated";
@@ -221,8 +236,8 @@ public class PluginManager {
                 detach(current);
             }
             String tccl = "plugin.enabled";
-            log.info("{} pluginId={} version={} generation={} tools={} models={} pricingPolicies={}",
-                    tccl, pluginId, version, generation, target.tools, target.models, target.pricingPolicies);
+            log.info("{} pluginId={} version={} generation={} tools={} models={} pricingPolicies={} routers={}",
+                    tccl, pluginId, version, generation, target.tools, target.models, target.pricingPolicies, target.routers);
         } catch (Exception exception) {
             if (context != null) {
                 context.revoke();
@@ -239,12 +254,14 @@ public class PluginManager {
             registry.removeOwner(pluginId);
             modelRegistry.removeOwner(pluginId);
             pricingRegistry.removeOwner(pluginId);
+            modelRouterRegistry.removeOwner(pluginId);
             if (current != null) {
                 restoreActiveRegistry(current);
                 target.state = "failed";
                 target.tools = List.of();
                 target.models = List.of();
                 target.pricingPolicies = List.of();
+                target.routers = List.of();
                 target.error = exception.getMessage();
                 active.put(pluginId, current);
             } else {
@@ -252,6 +269,7 @@ public class PluginManager {
                 target.tools = List.of();
                 target.models = List.of();
                 target.pricingPolicies = List.of();
+                target.routers = List.of();
                 target.error = exception.getMessage();
             }
             log.warn("plugin.enable.failed pluginId={} version={} reason={}", pluginId, version, exception.toString());
@@ -328,6 +346,7 @@ public class PluginManager {
             registry.removeOwner(old.manifest.id());
             modelRegistry.removeOwner(old.manifest.id());
             pricingRegistry.removeOwner(old.manifest.id());
+            modelRouterRegistry.removeOwner(old.manifest.id());
         }
         invocations.cancelGeneration(old.manifest.id(), old.generation);
         stopBestEffort(old.instance, old.loader, old.manifest.id() + "@" + old.manifest.version());
@@ -370,6 +389,8 @@ public class PluginManager {
             modelRegistry.activateGeneration(current.manifest.id(), current.generation, current.context.activeModelProviders());
             pricingRegistry.activateGeneration(current.manifest.id(), current.manifest.version(), current.generation,
                     current.context.activePricingPolicies());
+            modelRouterRegistry.activateGeneration(current.manifest.id(), current.manifest.version(), current.generation,
+                    current.context.activeModelRouters());
         } catch (Exception exception) {
             log.warn("plugin.old_registry_restore.failed pluginId={} reason={}", current.manifest.id(), exception.getMessage());
         }
@@ -448,6 +469,7 @@ public class PluginManager {
                 entry.state = "active";
                 entry.error = null;
                 entry.tools = running.tools();
+                entry.routers = running.routers();
             }
         }
         saveStateQuietly();
@@ -521,6 +543,7 @@ public class PluginManager {
             item.put("tools", entry.tools);
             item.put("models", entry.models);
             item.put("pricingPolicies", entry.pricingPolicies);
+            item.put("routers", entry.routers);
             item.put("requiredDependencies", entry.manifest == null ? List.of() : entry.manifest.requiredDependencies());
             item.put("optionalDependencies", entry.manifest == null ? List.of() : entry.manifest.optionalDependencies());
             @SuppressWarnings("unchecked")
@@ -565,6 +588,16 @@ public class PluginManager {
         for (PricingPolicy provider : providers) {
             if (provider.descriptor() != null) {
                 names.add(provider.descriptor().name());
+            }
+        }
+        return names;
+    }
+
+    private List<String> modelRouterNames(List<ModelRouter> routers) {
+        List<String> names = new ArrayList<>();
+        for (ModelRouter router : routers) {
+            if (router.descriptor() != null) {
+                names.add(router.descriptor().name());
             }
         }
         return names;
@@ -676,6 +709,7 @@ public class PluginManager {
         private List<String> tools = new ArrayList<>();
         private List<String> models = new ArrayList<>();
         private List<String> pricingPolicies = new ArrayList<>();
+        private List<String> routers = new ArrayList<>();
 
         private InstalledVersion(String id, String version, Path path) {
             this.id = id;
@@ -703,6 +737,14 @@ public class PluginManager {
             List<String> result = new ArrayList<>();
             for (ToolProvider provider : context.activeProviders()) {
                 result.add(provider.descriptor().name());
+            }
+            return result;
+        }
+
+        private List<String> routers() {
+            List<String> result = new ArrayList<>();
+            for (ModelRouter router : context.activeModelRouters()) {
+                result.add(router.descriptor().name());
             }
             return result;
         }

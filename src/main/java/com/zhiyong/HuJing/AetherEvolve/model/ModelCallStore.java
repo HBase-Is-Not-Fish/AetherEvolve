@@ -92,7 +92,7 @@ public class ModelCallStore {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> value = mapper.readValue(Files.readString(file), Map.class);
                     Map<String, Object> summary = new LinkedHashMap<>();
-                    for (String key : List.of("callId", "status", "providerId", "providerSource", "model", "stream", "startedAt", "endedAt", "durationMs", "usage", "attribution", "pricing", "tokenLedgerRecorded", "error")) {
+                    for (String key : List.of("callId", "status", "providerId", "providerSource", "model", "stream", "startedAt", "endedAt", "durationMs", "usage", "attribution", "routing", "pricing", "tokenLedgerRecorded", "error")) {
                         if (value.containsKey(key)) summary.put(key, value.get(key));
                     }
                     result.add(summary);

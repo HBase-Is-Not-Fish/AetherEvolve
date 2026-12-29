@@ -1,6 +1,6 @@
 # 太衍插件接口统一标准
 
-> 状态：v0.5（2026-12-29：0.0.5.0实际落地受信任Java进程内ToolProvider、ModelProvider与PricingPolicy；0.0.5.1新增O0执行观测事件/只读API；0.0.5.2新增Chat Lite/模型配置页与模型目录偏好持久化，均不改变插件API；本文件其余跨语言/槽位仍为后续规范） ｜ 许可：Apache License 2.0
+> 状态：v0.7（2026-12-29：0.0.5.0实际落地受信任Java进程内ToolProvider、ModelProvider与PricingPolicy；0.0.5.1新增O0执行观测事件/只读API；0.0.5.2新增Chat Lite/模型配置页与模型目录偏好持久化；0.0.6.0新增ModelRouter单active路由槽、内置 Auto 复杂度路由（模型成本/性能星，默认5/5）、模型星级偏好与复杂度路由参考样例，插件API仍为0.1；本文件其余跨语言/槽位仍为后续规范） ｜ 许可：Apache License 2.0
 > 配套：[插件清单](PLUGIN_INVENTORY.md) ｜ [市场规范](PLUGIN_MARKETPLACE.md)
 
 本文件定义“一个东西怎样才算太衍插件”。目标是让 Java 插件与经进程外协议接入的其他语言社区插件遵守同一套语义；让官方可选插件和社区插件同台；让插件缺失、坏了、慢了都不影响核心。
@@ -142,6 +142,15 @@
 
 **0.0.5.0 已实现范围**：核心自身的模型调用（内置 OpenAI 兼容连接器与 `ModelProvider` 插件）由宿主在 provider 解析后的成功/失败/取消路径强制写入 SQLite Token 账本，插件提交的 `ModelUsage` 可直接被记账，usage 缺失保持 `null`。`PricingPolicy` 是单 active 排他槽：第二个占用者返回 `PRICING_POLICY_OCCUPIED`；插件异常、1500ms 超时、非法/负成本或币种不符回退内置价目表并写入 `pricing.fallback`，不使模型调用失败。调用时的价格、策略来源与币种作为快照保存，后续改价不回写历史。上述“插件内部再调用模型必须通过宿主 usage 接口报告”的更广义务仍是后续跨语言/外部 Agent 插件接入时的标准，不在 0.0.5.0 声称已全部自动强制执行。
 
+**0.0.6.0 已实现范围**：新增 `ModelRouter` 单 active 排他槽（同一时刻全宿主最多一个 active 路由插件；一个插件最多注册一个 `ModelRouter`；第二个占用者返回 `MODEL_ROUTER_OCCUPIED`；停用/故障后回到内置 Auto 决策）。**路由是可选的 Auto 模式**：请求 `routing=auto`（聊天页下拉选 Auto；请求 body 字段）才执行路由；省略 `routing` 或 `routing=locked` 表示锁定显式 provider/model，完全不调用内置或插件路由（`routing.status=locked`、`router=explicit:model-lock`）。默认目标按 0.0.4.0 规则解析（显式 `provider`/模型或按模型 id 匹配启用源）；解析失败保持原错误语义，不进入路由。
+
+- **内置 Auto 复杂度路由**（`builtin:complexity`，永久保底、默认启用）：确定性启发式给出 `ModelRouteRequest.complexity`——有 tools、有图片、文本总字符数超过 `maxSimpleChars`、消息数超过 `maxSimpleMessages` 或用户文本命中复杂意图关键词即为 `complex`，否则 `simple`；阈值与关键词可通过 `GET/PUT /api/v1/routing` 热更新（`<workRoot>/.aether/routing/router.json`）。`simple` 取候选 `costStars` 最小，`complex` 取 `performanceStars` 最大；并列依次偏好更高性能/更低成本、默认目标、候选顺序。**成本星/性能星是模型偏好**（1–10 星，全部模型默认 5/5；`PUT /api/v1/models/providers/{id}/model-preferences` 的 `costStars`/`performanceStars`，模型页弹窗登记）；全 5/5 或并列时保持默认目标，不会随机改投。候选为全部启用配置源中已拉取清单的模型（另加默认目标本身）；只有一个源多个模型时同样按星级选。
+- **插件替代内置策略**：启用插件后由插件为 Auto 调用选目标。宿主把 `callId`、请求来源与形状元数据（`stream`、`hasTools`、`messageCount`、`imageCount`、`textChars`）、复杂度提示、默认目标与候选（`providerId`、`providerSource`、`model`、`contextLength`、`multimodal`、`selectedForChat`、`costStars`、`performanceStars`）交给 `ModelRouter.route(ModelRouteRequest)`；**不传递提示词正文、图片正文、工具参数或 SK**。插件返回 `ModelRouteDecision(providerId, model, reason)`，目标必须等于默认目标或出现在候选中，否则无效。官方参考样例为 `taiyan.official.complexity-router`（按复杂度映射到候选星级的最便宜/最强目标，`mode=throw` 验证回退）。
+- 结果状态：`locked`（显式锁定，未调用路由）、`direct`（Auto 但内置被禁用，保持默认目标）、`unchanged`（策略评估后保持默认目标）、`routed`（策略选择了不同目标）、`fallback`（插件异常/1000ms 超时/返回 null/非法未知目标 → 回退内置复杂度决策；`fallbackReason` 记插件失败原因，`reason` 记内置决策）。插件超时用核心配置 `aether.routing.plugin-timeout-ms` 调整。
+- 最终实际调用的 provider/model 用于请求转发、INFO 日志、`/api/v1/model-calls/{callId}`、Token 账本、计价与 O0 `model.call.*` 事件；调用记录、`/api/v1/models/chat` 响应与 O0 payload 另带 `routing` 元数据（`status`、`router` 如 `builtin:complexity`/`explicit:model-lock`/`plugin:<id>@<version>:<name>`、请求/默认/最终目标、`changed`、`complexity`/`complexityReason`、`reason`、`fallbackReason`）。Token 账本按实际目标入账，不新增重复记录。
+- 插件失败只降级为内置复杂度决策，不让模型调用失败；记 WARN 日志 `model.route.fallback`。成功决策记 INFO 日志 `model.route.decided`。`GET /api/v1/routing` 与 `GET /api/v1/models` 的 `routing` 字段报告内置配置与当前 active 路由插件。
+- **边界**：0.0.6.0 的宿主不重试被路由目标的上游失败（失败仍按既有 `MODEL_*` 错误返回并记录实际目标，避免重复计费或重复流式输出），也不保存跨请求的熔断状态；复杂度是结构/关键词启发式而非语义模型；更复杂的加权、健康度、重试与熔断策略留给后续官方/社区 `ModelRouter` 插件。宿主每次调用只做一次路由决策、不回调插件；上游调用只在最终目标上执行一次并按实际用量入账。路由机制只是样板，锁定模式与自定义插件都受支持，用户可完全不用内置策略。
+
 ## 8. 可追溯操作日志（强制）
 
 最原始的追溯与审计从第一天由核心内置，不靠可选插件：
@@ -163,7 +172,7 @@
 
 ## 10. 跨语言与进程外
 
-- 官方主线是 Java：Java 插件进程内加载；Python可用于动态生成临时队员Agent，也允许作为隔离的用户态进程外可选妙器（多模态/媒体/电脑操作，独立venv，不嵌入核心JVM）；Go/C#/Rust/C++等插件可由社区经进程外协议接入，各自提供薄适配层，映射到同一语义。到0.0.5.0实际实现受信任的Java进程内ToolProvider、ModelProvider与PricingPolicy，进程外部分留待后续。
+- 官方主线是 Java：Java 插件进程内加载；Python可用于动态生成临时队员Agent，也允许作为隔离的用户态进程外可选妙器（多模态/媒体/电脑操作，独立venv，不嵌入核心JVM）；Go/C#/Rust/C++等插件可由社区经进程外协议接入，各自提供薄适配层，映射到同一语义。到0.0.6.0实际实现受信任的Java进程内ToolProvider、ModelProvider、PricingPolicy与ModelRouter，进程外部分留待后续。
 - 进程外：优先语言中立的 JSON 消息，经 stdio 或本地服务传输；每个请求带版本、requestId、deadline 与取消通知。传输细节由具体适配器固定并公开，不改变本标准的字段含义。
 - 远程插件地址必须是配置项；没有可用进程外插件时，同样按空插件/核心保底处理。MCP 是工具与 Agent 接入的一种实现，不是唯一插件协议。
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$here/../../.." && pwd)"
-api_jar="${API_JAR:-$repo_root/target/aether-0.0.5.2-plugin-api-0.1.jar}"
+api_jar="${API_JAR:-$repo_root/target/aether-0.0.6.0-plugin-api-0.1.jar}"
 if [ ! -f "$api_jar" ]; then
   echo "API jar not found: $api_jar. Build the core first." >&2
   exit 1

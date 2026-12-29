@@ -1,6 +1,6 @@
-# 从源码构建、运行与验证（0.0.5.2）
+# 从源码构建、运行与验证（0.0.6.0）
 
-本文说明太衍 AetherEvolve `0.0.5.2` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。本版在 0.0.5.1 的 Token 账本/计价/分析页与 O0 执行观测地基之上，新增 **Chat Lite 体验预览**：Vben 多轮聊天页与模型源配置页，支持服务器 SQLite 历史、多图 Ctrl+V 粘贴/拖拽上传和安全 Markdown 回复。它已不是纯文本预览，但仍不包含工具调用/ReAct/DAG 编排/长期记忆、摘要式上下文压缩、MCP 或商业版多用户 RBAC。
+本文说明太衍 AetherEvolve `0.0.6.0` 的当前可运行范围。它是早期开发版本，不是生产发行版或稳定安装包。本版在累计的 Token 账本/计价/分析页、O0 执行观测地基与 Chat Lite 之上，新增 **模型成本/性能星（1–10，默认 5/5）与 Auto 复杂度路由样板**：模型编辑弹窗登记成本/性能星；聊天页可选 Auto（简单取成本星最低、复杂取性能星最高）或手选模型锁定；另有单 active 的 `ModelRouter` 槽与官方 `complexity-router` 参考插件。路由是可停用/可替换的样板，不强制使用。仍不包含工具调用/ReAct/DAG 编排、长期记忆、摘要式上下文压缩、MCP 或商业版多用户 RBAC。
 
 ## 1. 环境要求
 
@@ -49,14 +49,14 @@ Linux 等价脚本为 `scripts/build.sh`：
 bash scripts/build.sh
 ```
 
-`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.5.2.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
+`mvn package` 会把 `web/apps/web-antd/dist` 的前端静态文件以及 `THIRD_PARTY_NOTICES.md`、`licenses/MIT-Vben.txt` 一起打进 `target/aether-0.0.6.0.jar`。`web/node_modules`、`web/apps/web-antd/dist` 和 `target/` 都是构建产物，不提交到源码仓库。
 
-同一个 package 还会产出 `target/aether-0.0.5.2-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
+同一个 package 还会产出 `target/aether-0.0.6.0-plugin-api-0.1.jar`（只含纯 JDK 的插件 API），供 Java 插件开发者编译使用。
 
 ## 3. 运行
 
 ```powershell
-java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.6.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 浏览器打开 `http://127.0.0.1:8080/`。
@@ -69,7 +69,7 @@ java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=808
 可在启动参数中设置工作根目录（上传文件、`.aether/logs/operations/` 日志、模型目录/偏好、Token/DAG 库以及 `.aether/chat/chat.sqlite` 聊天历史都在这里）：
 
 ```powershell
-java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
+java -jar target/aether-0.0.6.0.jar --server.address=127.0.0.1 --server.port=8080 --aether.work-root=D:\aether-work
 ```
 
 不传 `aether.work-root` 时默认使用进程当前工作目录。
@@ -81,7 +81,7 @@ java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=808
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /health` | 节点健康状态、workRoot、os、应用启动时刻`startedAt`与`uptimeMs`、主机启动时刻`serverBootAt`与`serverUptimeMs`（主机开机时间取不到时为null） |
-| `GET /version` | 名称、`coreVersion: 0.0.5.2`、JDK、OS |
+| `GET /version` | 名称、`coreVersion: 0.0.6.0`、JDK、OS |
 | `POST /auth/login` | JSON `{ "username": "AetherEvolve", "password": "123456" }`，返回 `accessToken`、`tokenType`、`expiresIn` |
 | `POST /auth/logout` | 注销当前内存 token |
 | `GET /auth/me`、`GET /auth/codes`、`GET /user/info` | Vben 管理台使用的当前管理员信息 |
@@ -107,13 +107,14 @@ java -jar target/aether-0.0.5.2.jar --server.address=127.0.0.1 --server.port=808
 | `GET /execution/events?taskId=&sessionId=&callId=&toolCallId=&type=&cursor=&limit=` | O0执行观测事件：按任务/会话等过滤，`limit` 1..200、`cursor` 为上一页最后 `localSeq`；每条带 schemaVersion、linkage/unlinkedFields；按本机 localSeq 升序，不声称跨节点全序 |
 | `GET /execution/timeline?taskId=&sessionId=` | 从事件重建操作组（dag_attempt/tool_call/model_call/unlinked）；started无终态显示 unknown/terminal_missing；无开始但有终态标 startMissing；每次按需重算 |
 | `GET /execution/health` | 事件契约/总数/最新 localSeq/schema 版本、事件写入失败计数与最近失败元数据、已知缺口；失败日志不可读时明确 available=false，不伪装 0 失败 |
-| `GET /models` | 模型源总览：内置/自定义配置（含明文 `apiKey` 与明文提示）、发现到的模型能力、已注册的插件 `ModelProvider` |
+| `GET /models` | 模型源总览：内置/自定义配置（含明文 `apiKey` 与明文提示）、发现到的模型能力（含 `costStars`/`performanceStars` 与来源）、已注册的插件 `ModelProvider` 与 `routing` 摘要 |
 | `POST /models/providers` | 新增自定义 OpenAI 兼容源，或按已有 `id`（含内置 `basalt-local`）编辑：`{id,displayName?,type:"openai-compatible",baseUrl,apiKey?,fallbackBaseUrls?,timeoutMs?,enabled?}`；**apiKey 明文保存与返回** |
 | `PUT /models/providers/{id}`、`DELETE /models/providers/{id}` | 更新（`{id}`可省略）或删除模型源；自定义源可编辑/删除，内置 `basalt-local` 可编辑但不可删除（`409 BUILTIN_MODEL_PROVIDER`） |
 | `POST /models/providers/{id}/discover?refresh=true` | 探测 `GET {baseUrl}/models`；主地址失败时依次尝试回退地址，缓存模型能力 |
-| `PUT /models/providers/{id}/model-preferences` | 部分更新单个模型的偏好：`{modelId,selected?,contextLength?,multimodal?}`；未提交字段保持，`contextLength`/`multimodal` 为 `null` 表示回到自动识别值，`selected` 控制是否加入聊天 |
-| `POST /models/chat?provider=...` | OpenAI 兼容 chat 请求：`{model,messages,tools?,tool_choice?,stream?,...}`；`provider` 可省略时按已发现模型匹配，额外字段全部透传。可选归属头 `X-Aether-Task-Id`、`X-Aether-Session-Id`、`X-Aether-Feature`、`X-Aether-Caller` 只供宿主记账，不转发上游 |
-| `GET /model-calls?limit=20`、`GET /model-calls/{callId}` | 最近的模型调用摘要/单次完整记录（请求、响应、usage、价格快照、归属、错误与状态） |
+| `PUT /models/providers/{id}/model-preferences` | 部分更新单个模型的偏好：`{modelId,selected?,contextLength?,multimodal?,costStars?,performanceStars?}`；`contextLength`/`multimodal` 为 `null` 回到自动识别值，`costStars`/`performanceStars` 为 `null` 回到默认 5/5（1..10 整数），`selected` 控制是否加入聊天 |
+| `GET /routing`、`PUT /routing` | 读取/部分更新内置 Auto 复杂度路由：`{enabled?,maxSimpleChars?,maxSimpleMessages?,complexIfTools?,complexIfImages?,complexKeywords?}`；返回 `builtinRouter`（配置/阈值/关键词/启用）与 `activePluginRouter`；非法/未知字段 400 `ROUTING_CONFIG_INVALID` 并保留旧配置 |
+| `POST /models/chat?provider=...` | OpenAI 兼容 chat 请求：`{model,messages,tools?,tool_choice?,stream?,routing?: "auto"|"locked",...}`；`routing=auto` 才执行内置/插件路由，省略或 `locked` 锁定手选模型；`provider` 可省略时按已发现模型匹配，额外字段除 `routing` 外全部透传。响应带 `routing` 元数据。可选归属头 `X-Aether-Task-Id`、`X-Aether-Session-Id`、`X-Aether-Feature`、`X-Aether-Caller` 只供宿主记账，不转发上游 |
+| `GET /model-calls?limit=20`、`GET /model-calls/{callId}` | 最近的模型调用摘要/单次完整记录（请求、响应、usage、价格快照、归属、`routing`、错误与状态） |
 | `POST /model-calls/{callId}/cancel` | 取消正在进行的模型调用 |
 | `GET /chat/conversations`、`POST /chat/conversations` | 列出/创建当前单用户的服务器聊天会话摘要（标题、消息数、最后预览），不返回图片正文 |
 | `GET /chat/conversations/{id}`、`DELETE /chat/conversations/{id}` | 读取（含有序消息与图片附件）或删除当前用户的会话 |
@@ -138,9 +139,9 @@ Vben工作台右下角显示两段实时运行时长：**太衍已运行**（本
 - 本版只支持受信任的 **Java 进程内 `ToolProvider`**（additive/共存追加）。插件包放 `<workRoot>/plugins/<id>/<version>/`，内含 `taiyan-plugin.json` 和 `lib/*.jar`；放进去后调用 `/plugins/refresh`，再显式 `/enable`。不重启 JVM 可热升级/降级/停用/卸载。
 - 无插件时核心照常；内置工具固定提供 `system-info`、`file-read`、`file-write`、`command`，`owner=core`、不可被插件卸载或同名覆盖。
 - 启用版本+配置持久化在 `<workRoot>/.aether/plugins/state.json`，工具调用记录在 `<workRoot>/.aether/tool-calls/`。插件崩溃/启动失败/清单不合法不会拖垮核心；插件同库不同版本由各自 classloader 隔离。
-- 插件是受信任代码，不是沙箱；0.0.5.2 支持的槽位为 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`。本版不提供进程外/跨语言插件、UI插件、MCP、`ModelRouter`等其他槽位。完整清单、API、示例与操作步骤见[插件文档](plugins/README.md)和[Java 插件指南](plugins/JAVA_PLUGIN_GUIDE.md)。
+- 插件是受信任代码，不是沙箱；0.0.6.0 支持的槽位为 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`。本版不提供进程外/跨语言插件、UI插件、MCP等其他槽位。`ModelRouter` 为单 active 排他，仅对 `routing=auto` 的调用生效，插件异常/超时/非法目标回退内置复杂度决策；手选锁定模型不经过路由。完整清单、API、示例与操作步骤见[插件文档](plugins/README.md)和[Java 插件指南](plugins/JAVA_PLUGIN_GUIDE.md)。
 
-### 任务 DAG 内核（0.0.2.0，0.0.5.2延续）
+### 任务 DAG 内核（0.0.2.0，0.0.6.0延续）
 
 - 节点 `kind` 目前支持 `tool`（调用工具表里的真实工具：`toolName`、`arguments`、可选 `timeoutMs`）与 `delay`（只读的可控等待：`durationMs`），每个节点有稳定 `id`、可选 `title`、`dependsOn[]`。提交时校验DAG无环、依赖存在、id合法。
 - 任务状态：`created → running → succeeded | failed | blocked`；节点状态：`pending`（依赖满足时对外显示`ready`）→`running`→`succeeded|failed|canceled|unknown`。每次实际执行产生不可变 Attempt 记录。
@@ -207,17 +208,27 @@ Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -Con
 {"model":"Qwen4-35B-A3B","messages":[{"role":"user","content":[{"type":"text","text":"Read the code in the image."},{"type":"image_url","image_url":{"url":"data:image/png;base64,<BASE64>"}}]}]}
 ```
 
-0.0.4.0 的逐次调用 JSON 继续保留用于排障；0.0.5.0 起，provider 已解析的调用在成功/失败/取消时额外强制写入 SQLite Token 账本，不再只依赖逐次文件。动态多源路由（0.0.6.0）、完整运营者聊天工作台/ReAct 仍未实现；0.0.5.2 提供带服务器历史、图片输入和安全 Markdown 的 Chat Lite 预览。实测两模型的能力见公开测试与项目验收记录；无图/无工具能力的上游应按其 `/models` 真实声明与错误处理，不应把示例模型的声明外推成所有上游都支持。
+0.0.4.0 的逐次调用 JSON 继续保留用于排障；0.0.5.0 起，provider 已解析的调用在成功/失败/取消时额外强制写入 SQLite Token 账本，不再只依赖逐次文件。0.0.6.0 新增 Auto 复杂度路由样板与 `ModelRouter` 插件槽（见下节与插件文档）；完整运营者聊天工作台/ReAct 仍未实现；Chat Lite（0.0.5.2 引入，0.0.6.0 延续）提供服务器历史、图片输入、安全 Markdown 与 Auto/锁定模型选择。实测两模型的能力见公开测试与项目验收记录；无图/无工具能力的上游应按其 `/models` 真实声明与错误处理，不应把示例模型的声明外推成所有上游都支持。
 
-### Chat Lite 体验预览（0.0.5.2）
+### Auto 复杂度路由样板与模型成本/性能星（0.0.6.0）
+
+- **不是唯一机制**：聊天页右下角下拉框在已加入聊天的模型上方提供 **Auto · 按复杂度自动路由**；**手选具体模型即锁定**，请求不带 `routing=auto`，内置与插件路由都不运行（调用记录 `routing.status=locked`、`router=explicit:model-lock`）。用户可全程锁定一个模型来控制性能/成本，也可选择 Auto 使用内置策略或自定义 `ModelRouter` 插件。
+- **模型成本/性能星**：每个模型在“编辑模型”弹窗登记两个 1–10 星滑块（成本星越高=越贵，性能星越高=越强）；**全部模型默认 5/5**，不预设哪个贵/强；API `PUT /api/v1/models/providers/{id}/model-preferences` 支持 `costStars`/`performanceStars`（1..10 整数，`null` 回默认 5），`GET /api/v1/models` 返回有效值与来源（`manual`/`default`）。星级是路由偏好，不影响 Token 计价；持久化在 `model-preferences.json`（版本 3）。
+- **内置 Auto 路由**（`builtin:complexity`，零插件即生效、仅 `routing=auto` 时）：确定性启发式——有 tools → 复杂；有图片 → 复杂；文本总字符数 > `maxSimpleChars`（默认 2000）→ 复杂；消息数 > `maxSimpleMessages`（默认 6）→ 复杂；用户文本命中复杂意图关键词（默认如“分析/设计/证明/推理/重构/调试/step by step/analyze/debug”等）→ 复杂；否则简单。**简单选成本星最低的候选，复杂选性能星最高的候选**；并列依次偏好更高性能/更低成本、默认目标、候选顺序；**全 5/5 或并列时保持默认目标，不会随机改投**。同一 `basalt-local` 源里的多个模型也按此选择；候选是全部启用配置源中已拉取清单的模型（另加默认目标本身），不限制于“加入聊天”的模型。
+- **配置热更新**：`GET/PUT /api/v1/routing` 读取/更新 `enabled`、`maxSimpleChars`、`maxSimpleMessages`、`complexIfTools`、`complexIfImages`、`complexKeywords`；文件 `<workRoot>/.aether/routing/router.json`。非法/未知字段返回 `400 ROUTING_CONFIG_INVALID` 并保留旧值；下一次调用生效。`{"enabled":false}` 时 Auto 保持默认目标（`routing.status=direct`、`router=builtin:single-source`）。
+- **可替换插件槽**：`ModelRouter` 单 active 排他；官方参考样例 `examples/plugins/complexity-router-sample`（`taiyan.official.complexity-router` 1.0.0，`mode=normal|throw`）只读取宿主复杂度提示与候选星级，按同样规则选最便宜/最强；插件异常、1000ms 超时或非法未知目标回退**内置复杂度决策**（`routing.status=fallback`、`fallbackReason` 记插件原因、`reason` 记内置决策）。停用插件恢复内置 Auto；第二个路由插件返回 `409 MODEL_ROUTER_OCCUPIED`。插件看不到提示词/图片正文/工具参数/SK。
+- **记录与归属**：`/api/v1/models/chat` 响应（非流式顶层、SSE `response`）、`GET /api/v1/model-calls/{callId}` 与 O0 `model.call.*` payload 都带 `routing`（`status` 为 `locked|direct|unchanged|routed|fallback`，含 `router`、请求/默认/最终目标、`changed`、`complexity`/`complexityReason`、`reason`、`fallbackReason`）。实际 provider/model 用于转发、INFO 日志、Token 账本、计价与 O0；聊天页助手消息收到最终响应后显示实际模型/provider。
+- **边界**：自动路由只是确定性样板，不计算真实价格/速度、不解析语义难度；不重试被路由目标的上游失败（失败按既有模型错误返回并记录实际目标，避免重复计费/重复流式输出），不保存跨请求熔断/健康度状态；更复杂策略留给后续官方/社区插件。路由转到未“加入聊天”的模型属于设计约定（加入聊天只控制手动下拉框）。
+
+### Chat Lite 体验预览（0.0.5.2 引入，0.0.6.0 延续）
 
 - **聊天页（`/#/chat`）**：Vben 新增“聊天”入口，支持多轮文字/图片对话、SSE 流式输出、停止生成、新建/切换/删除会话、**服务器 SQLite 历史**、Token 用量/耗时显示和输入区右下角模型选择。用户消息头像在右，AI 响应头像在左。每轮把之前已完成的用户/AI 消息对放进 `messages` 再发送；没有工具调用、ReAct、DAG、长期记忆或摘要式上下文压缩。历史存于 `<workRoot>/.aether/chat/chat.sqlite`，按 `user_id` 隔离（开源版当前只有 `AetherEvolve` 一个用户）；浏览器 localStorage 只保留模型键和活动会话 ID 等界面偏好，不再保存聊天内容或图片。
 - **图片输入**：输入框支持 Ctrl+V 粘贴、拖拽到聊天区或“图片”按钮多选，单条最多 6 张 PNG/JPEG/WebP/GIF，可预览和移除；大图在浏览器内缩放/转 JPEG。发送时以 OpenAI `content` parts 发送 `image_url` data URL；图片随用户消息保存在服务器，模型调用记录仍对 data URL 脱敏。模型需自动识别或手动勾选“支持图片输入”。
 - **Markdown 回复**：正文用安全的 Markdown → Vue VNode 渲染（不调用 `v-html`、无新增前端依赖），支持标题、粗体/斜体/删除线、行内与围栏代码、引用、列表、表格和安全链接/HTTP(S) 图片；原始 HTML 按字面显示，脚本不执行。
-- **模型页（`/#/models`）**：用户可添加/编辑/删除自定义 OpenAI 兼容模型源（ID、显示名、Base URL、SK、回退地址、超时、启用）；内置 `basalt-local` 作为样板**可编辑但不可删除**，修改 SK、IP/端口和回退地址不需要改代码。点击“拉取模型清单”调用 `GET {baseUrl}/models` 后，新模型**默认不加入聊天**，用户需逐个勾选“加入聊天”；聊天页只显示已勾选的模型。自动识别上下文长度与输入模态继续保留。
-- **输入上下文与输出**：模型列表只保留紧凑摘要和“编辑模型”按钮；点击后打开弹窗，在弹窗内用**输入框 + 滑块**设置输入上下文。输入框支持 `256K`、`1M` 等简写或精确 token 数（留空=Auto，K=1024），滑块手动范围 `128K`–`2M`（拖动按 1K 微调），提供 `128K`/`256K`/`512K`/`1M`/`Auto` 预设，滑块与输入框双向同步。页面**不设置输出长度**，聊天请求也不写 `max_tokens`，避免异常截断。该输入上限用于发前裁剪：超过预算时从最早已完成的用户/助手消息对开始省略，当前消息不裁，服务器仍保留完整历史并显示省略提示；这是近似 token 预算，不是摘要式压缩。
+- **模型页（`/#/models`）**：用户可添加/编辑/删除自定义 OpenAI 兼容模型源（ID、显示名、Base URL、SK、回退地址、超时、启用）；内置 `basalt-local` 作为样板**可编辑但不可删除**，修改 SK、IP/端口和回退地址不需要改代码。点击“拉取模型清单”调用 `GET {baseUrl}/models` 后，新模型**默认不加入聊天**，用户需逐个勾选“加入聊天”；聊天页手动下拉框只显示已勾选的模型（Auto 可将其他已发现模型作为路由目标）。自动识别上下文长度与输入模态继续保留。
+- **输入上下文与输出**：模型列表只保留紧凑摘要和“编辑模型”按钮；点击后打开弹窗，在弹窗内用**输入框 + 滑块**设置输入上下文、勾选图片输入、并登记成本/性能星。输入框支持 `256K`、`1M` 等简写或精确 token 数（留空=Auto，K=1024），滑块手动范围 `128K`–`2M`（拖动按 1K 微调），提供 `128K`/`256K`/`512K`/`1M`/`Auto` 预设，滑块与输入框双向同步。页面**不设置输出长度**，聊天请求也不写 `max_tokens`，避免异常截断。该输入上限用于发前裁剪：超过预算时从最早已完成的用户/助手消息对开始省略，当前消息不裁，服务器仍保留完整历史并显示省略提示；这是近似 token 预算，不是摘要式压缩。
 - **明文 SK**：按早期版本策略，模型源 SK 在配置、保存、API 返回和页面中均为明文；企业版前不做隐藏/加密/KMS。只应使用测试/一次性/包周期 key。
-- **持久化**：模型源在 `<workRoot>/.aether/models/providers.json`（含内置源覆盖）；拉取结果缓存在 `catalog.json`；选择、上下文与多模态偏好在 `model-preferences.json`。编辑源不会清空已选模型和能力偏好，删除自定义源会清理其缓存与偏好；旧版预览已发现模型首次启动迁移为已选，新拉取模型默认未选。
+- **持久化**：模型源在 `<workRoot>/.aether/models/providers.json`（含内置源覆盖）；拉取结果缓存在 `catalog.json`；选择、上下文、多模态与成本/性能星偏好在 `model-preferences.json`（版本 3，旧文件无星级按默认 5/5）。编辑源不会清空已选模型、能力偏好与星级，删除自定义源会清理其缓存与偏好；旧版预览已发现模型首次启动迁移为已选，新拉取模型默认未选。
 - **聊天归因**：聊天请求带 `X-Aether-Session-Id`（服务器会话 ID）、`X-Aether-Feature: chat`、`X-Aether-Caller: vben-chat`，继续写入现有 Token 账本与 O0 `model.call.*` 事件。详细页面/API 说明见[聊天与模型源](chat-and-models.md)。
 - **边界**：多模态只支持随消息发送图片 data URL（不含音视频/任意文件）；图片以 base64 存 SQLite，尚无独立附件存储；历史与图片按当前单用户保存，多用户 RBAC/SSO 尚未实现；模型源探测失败在页面报错，不伪造模型清单；没有摘要式长期记忆或多轮压缩。
 
@@ -230,9 +241,9 @@ Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -Con
 - **内置价目表保底**：`<workRoot>/.aether/pricing/price-table.json` 持久化；默认 `currency=USD`，只有一条 `basalt-local` + `modelPattern="*"` 的 0 价规则（不写死任何模型名），未匹配的模型为 `unpriced`。规则按顺序匹配，providerId/modelPattern 支持 `*`。每次调用把当时的价格、策略来源、币种、fallback 与 note 一起写入账本；后续改价不回写历史。已有账本记录后，本版拒绝切换币种（`PRICING_CURRENCY_LOCKED`）。
 - **分析 API**：`GET /api/v1/observability/tokens` 的 `granularity` 支持 `minute/hour/day/week/month/year/total`，默认 limit 分别为 60/24/30/12/12/5/1；总是生成连续空桶。返回 `summary`、`buckets[]`、动态 `models[]` 序列（requests/promptTokens/completionTokens/totalTokens/estimatedCost，与桶按索引对齐）、`byModel/byTask/bySession/byFeature/byCaller`、`pricing`；同一模型名跨来源时标注自动追加 providerId。聚合在每次请求时从 SQLite 重算，不在内存维护事实来源；时区默认系统时区，可用 `--aether.tokens.time-zone=Asia/Shanghai` 固定。
 - **分析页图表**：Vben“概览→分析页”保留 CPU/内存/磁盘/IO 主机观测，同时用 ECharts 展示模型趋势、模型占比环图、输入/输出构成、KPI 与动态明细表；支持七种粒度、指标切换与自动刷新。模型名、图例、颜色序列与表格行完全来自 API，不硬编码模型清单；未定价/用量未知明确标注。
-- **参考插件**：[`examples/plugins/pricing-sample`](../examples/plugins/pricing-sample/README.md) 只注册一个 `flat-pricing` `PricingPolicy`，支持 flat per-million 价格与故意 `throw` 的故障演示；构建脚本使用 `aether-0.0.5.2-plugin-api-0.1.jar`。
+- **参考插件**：[`examples/plugins/pricing-sample`](../examples/plugins/pricing-sample/README.md) 只注册一个 `flat-pricing` `PricingPolicy`，支持 flat per-million 价格与故意 `throw` 的故障演示；构建脚本使用 `aether-0.0.6.0-plugin-api-0.1.jar`。
 
-### 统一执行观测地基（O0，0.0.5.1 引入，0.0.5.2 延续）
+### 统一执行观测地基（O0，0.0.5.1 引入，0.0.6.0 延续）
 
 - **契约**：新增 `schemaVersion=1` 事件信封、确定性 `eventId`、本地 `localSeq`、occurredAt/recordedAt、source/actor、session/task/planId/planRevision/node/attempt/callId/toolCallId、correlationId/causationId 与小型 payload/摘要/引用；缺失字段保持 `null`，API 逐项返回 `linkage=linked|unlinked` 与 `unlinkedFields[]`。
 - **真实链路**：DAG Attempt 开始/终态、工具调用开始/终态均发出事件；工具执行上下文由 DAG 传入，并写入工具调用 JSON（task/plan/planRevision/node/attempt/session/correlation/causation）作为兼容附加字段。模型调用在 provider 解析成功后发出开始/终态事件，覆盖 `callId` 与归属 `sessionId/taskId`。模型事件不复制 usage/价格，Token 账本/计价与分析页口径不变。
@@ -241,7 +252,7 @@ Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -Con
 - **写入失败与脱敏**：事件 best-effort 写入，失败只记 WARN `execution.event.write_failed` 与 `<workRoot>/.aether/execution/ingest-failures.jsonl`，不改变模型/工具/DAG 结果；事件与失败日志不复制提示词正文、工具 arguments/output、SK 或 Authorization。模型源 `apiKey` 仍按当前明文调试策略配置/返回。
 - **已知缺口**：0.0.5.0 之前的 token/model/tool/DAG 历史不自动回填；DAG 任务暂无 sessionId 事实（显示 unlinked），模型调用带归属头时真实覆盖；provider 解析前模型失败不产生 model 事件；上下文/Worker/完整 DAG 运营台/集群/审计导出未做。详细契约见[执行观测地基](execution-observability.md)。
 
-### 版本化自更新与节点可观测（0.0.3.0，0.0.5.2延续）
+### 版本化自更新与节点可观测（0.0.3.0，0.0.6.0延续）
 
 - **Vben 菜单**：概览→分析页/工作台；系统→更新中心；项目→太衍（文档-太衍、Github-太衍）、Vben（文档-Vben、Github-Vben、**关于-Vben**、主题预览等）；关于-太衍(AetherEvolve)。演示→Ant Design Vue 已从菜单隐藏（`hideInMenu`）；旧 `views/dashboard/analytics` 模板数据已替换为真实服务器可观测页。
 - **分析页**：默认轻量模式每5秒（可切Pro 1秒）请求`/api/v1/observability/overview`；CPU/内存/磁盘占用、磁盘读/写速率、网络接收/发送速率来自真实主机采样；Windows用系统性能计数器、Linux读`/proc/diskstats`与`/proc/net/dev`。首次采样或系统权限不可用时I/O速率显示`--`，不伪造。0.0.5.0 起 Token 区域改为从 `/api/v1/observability/tokens` 读取 SQLite 真实账本并用 ECharts 展示，不再显示“后续接入”占位。
@@ -249,7 +260,7 @@ Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -Con
 - **更新包规范**：完整规则见[发布包与自更新规范](releases/RELEASE_STANDARD.md)。新包顶层 `aether-evolve-X.Y.Z.A/`，推荐含 `aether-release.json`（schemaVersion1）及`lib/aether-X.Y.Z.A.jar`；旧v0.0.0.0/v0.0.1/v0.0.2 zip布局作为legacy core兼容，可被识别/预验。插件库包`kind:"plugin"|"plugin-library"`规范已预埋，0.0.3.0只校验并以501明确提示尚未启用。
 - **更新过程**：整体SHA/清单/路径/大小验证 → 独立JVM临时端口/临时workRoot预验health+version → 预验通过才原子写`<updateRoot>/state.properties`（`active`/`previous`）→ supervisor收到退出码75后拉起新版本。新版本启动失败/超时/健康版本不符，supervisor自动切回`previous`并拉起旧版，已在0.0.3.0端到端验证（升级、重启、手动回退、URL升级、显式降级、启动失败自动回滚）。没有supervisor直接`java -jar`时只写指针并提示需手工重启。
 - **路径/限额**：默认更新根`<workRoot>/.aether/updates`，可用`--aether.update.root=...`配置；zip≤180MiB，jar≤160MiB，只支持`.zip`自更新（`.tar.gz`仍为人工便携包）。URL仅允许http/https、拒绝userinfo、超时/非2xx/截断/清单或jar SHA不符都不切换活动版本。
-- **启动器**：新版发行包`bin/aether-evolve*`改为启动`lib/aether-0.0.5.2-supervisor.jar`（附在fat jar旁边的独立tiny jar，不替代fat jar）；supervisor进程只做版本指针、启动子JVM、health/version确认与自动回退，不处理业务请求。生产系统服务应指向启动脚本/该supervisor，才能获得自动重启/回退；直接`java -jar aether-0.0.5.2.jar`仍可运行核心，但无自动重启。
+- **启动器**：新版发行包`bin/aether-evolve*`改为启动`lib/aether-0.0.6.0-supervisor.jar`（附在fat jar旁边的独立tiny jar，不替代fat jar）；supervisor进程只做版本指针、启动子JVM、health/version确认与自动回退，不处理业务请求。生产系统服务应指向启动脚本/该supervisor，才能获得自动重启/回退；直接`java -jar aether-0.0.6.0.jar`仍可运行核心，但无自动重启。
 
 ## 5. 验证
 
@@ -259,34 +270,41 @@ Invoke-RestMethod "$base/api/v1/models/chat" -Method Post -Headers $headers -Con
 mvn -B -o test
 ```
 
-预期 **55 tests, 0 failures/errors**。0.0.5.2 第二轮在模型 API 测试中新增内置源编辑/不可删、模型选择默认关闭/部分更新持久化与旧数据迁移，并新增 `ChatApiIntegrationTest` 覆盖服务器历史/图片、按用户隔离、助手更新、拒绝未选模型/非法图片、删除与中断恢复。`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录、`ModelProvider` 单槽插件启用/调用/撤销/强制记账、`PricingPolicy` 单 active 占用/停用回退/热配置/throw/超时/币种不符故障回退以及同库不同版本类加载隔离；DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离；SQLite 账本关闭重开持久化、重复 callId 幂等、七种粒度连续桶/空桶、未知 usage 与过滤、同模型跨来源自动消歧；价目表默认值/匹配/校验/币种锁定/持久化以及改价不改写历史快照；模型调用失败与流式取消均落账为诚实失败/取消且不伪造 token；O0 新增 execution_events schema v3/重开/重复事件幂等/写入失败日志，以及真实 DAG→Attempt→工具→结果、模型 callId/sessionId、unlinked、started 无终态 unknown、游标分页测试；更新包清单/legacy布局/坏哈希/路径穿越/插件预埋检查；0.0.4新增 OpenAI 连接器（发现/视觉/工具/SSE/usage/401归一）与模型 API 集成（明文配置、调用记录、视觉 data URL 脱敏、插件 ModelProvider 命名冲突、归因头/强制记账/分析 API）。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的 `ToolProvider` 与 `PricingPolicy` 示例。
+预期 **64 tests, 0 failures/errors**。0.0.6.0 新增 `RoutingHostIntegrationTest`（9 项）：锁定模型绕过内置/插件路由、单源内按成本/性能星 Auto 路由、默认全 5/5 且并列不随机、复杂度工具/图片/字符/消息/关键词信号与 `/api/v1/routing` 热更新/校验、星级编辑/清除/持久化与模型 API 迁移、插件替换内置/单 active 占用、插件 throw/超时/非法/空决策回退内置复杂度决策、流式与记录（调用记录/账本/O0/无提示词泄漏）、内置禁用时 Auto 直连；`ModelApiIntegrationTest` 补充星级默认 5/5、保存/清除与旧偏好迁移。0.0.5.2 第二轮已补充内置源编辑/不可删、模型选择默认关闭/部分更新持久化与旧数据迁移，并新增 `ChatApiIntegrationTest` 覆盖服务器历史/图片、按用户隔离、助手更新、拒绝未选模型/非法图片、删除与中断恢复。`src/test/` 里的 JUnit 集成测试会启动随机端口、隔离临时工作根目录，真实走 HTTP 登录、鉴权、文件上传/下载/SHA-256 拒绝、命令执行、幂等重放、超时强杀和日志保存；还测试插件清单校验、启用与热配置、热升级回退、多插件共存与冲突、依赖失败、在途取消/超时记录、`ModelProvider` 单槽插件启用/调用/撤销/强制记账、`PricingPolicy` 单 active 占用/停用回退/热配置/throw/超时/币种不符故障回退以及同库不同版本类加载隔离；DAG并行菱形汇合/运行中改图/已执行节点保护/缺工具失败隔离；SQLite 账本关闭重开持久化、重复 callId 幂等、七种粒度连续桶/空桶、未知 usage 与过滤、同模型跨来源自动消歧；价目表默认值/匹配/校验/币种锁定/持久化以及改价不改写历史快照；模型调用失败与流式取消均落账为诚实失败/取消且不伪造 token；O0 新增 execution_events schema v3/重开/重复事件幂等/写入失败日志，以及真实 DAG→Attempt→工具→结果、模型 callId/sessionId、unlinked、started 无终态 unknown、游标分页测试；更新包清单/legacy布局/坏哈希/路径穿越/插件预埋检查；0.0.4新增 OpenAI 连接器（发现/视觉/工具/SSE/usage/401归一）与模型 API 集成（明文配置、调用记录、视觉 data URL 脱敏、插件 ModelProvider 命名冲突、归因头/强制记账/分析 API）。Windows 与 Linux 使用各自系统 shell，测试脚本在运行时分平台；`examples/plugins/` 有可实际编译的 `ToolProvider`、`PricingPolicy` 与 `ModelRouter`（`complexity-router-sample`）示例。
 
 ### 打包产物 HTTP 冒烟
 
-先打包好 `target/aether-0.0.5.2.jar`，然后：
+先打包好 `target/aether-0.0.6.0.jar`，然后：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.5.2\http-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.6.0\http-smoke.ps1
 ```
 
 脚本会自己启动该 jar（随机本地端口、临时工作根目录），执行 HTTP 检查并在结束时停止进程、清理临时文件。退出码0表示全部通过。
 
+Auto 复杂度路由与官方 `complexity-router` 示例插件冒烟（真实 jar + 临时 OpenAI 兼容 stub，验证默认全 5/5、锁定模型、Auto 按成本/性能星选最便宜/最强、官方插件启用/替换与 `mode=throw` 回退内置决策、单 active 占用）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File examples\plugins\complexity-router-sample\build.ps1
+python -X utf8 tests\v0.0.6.0\routing-smoke.py
+```
+
 DAG 专项冒烟（菱形并行、运行中改图、杀JVM重启续跑且已确认副作用不重复）：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.5.2\dag-smoke.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\v0.0.6.0\dag-smoke.ps1
 ```
 
 执行观测 O0 真实重启冒烟（启动真实 jar、跑真实 DAG→Attempt→工具链、停止并重启同一 workRoot 后核对事件/时间线）：
 
 ```powershell
-python -X utf8 tests\v0.0.5.2\execution-restart-smoke.py
+python -X utf8 tests\v0.0.6.0\execution-restart-smoke.py
 ```
 
 自更新端到端冒烟（Python3.9+；真实supervisor、legacy兼容、坏包拒绝、升级/回退/URL/降级/启动失败自动回滚）：
 
 ```powershell
-python -X utf8 tests\v0.0.5.2\update-smoke.py
+python -X utf8 tests\v0.0.6.0\update-smoke.py
 ```
 
 ### Vben 浏览器烟测
@@ -295,19 +313,19 @@ python -X utf8 tests\v0.0.5.2\update-smoke.py
 
 ```powershell
 pnpm --dir web exec playwright install chromium
-node tests\v0.0.5.2\ui-smoke.cjs http://127.0.0.1:8080
+node tests\v0.0.6.0\ui-smoke.cjs http://127.0.0.1:8080
 ```
 
 如果使用本机 Chrome，可设置环境变量 `AETHER_BROWSER_PATH` 指向 `chrome.exe`。脚本会用真实 Chromium 登录、验证新版菜单层级/演示项隐藏、About完整依赖、真实可观测面板、更新中心控件、健康、上传文件、执行默认脚本、下载并比较内容，最后退出0。可选第三参数为整页截图输出路径。
 
-0.0.5.2 新增模型配置页与聊天页的自包含 UI 回归（脚本自行启动本机临时 OpenAI 兼容 stub，不依赖真实模型）：
+0.0.6.0 模型配置页与聊天页的自包含 UI 回归（脚本自行启动本机临时 OpenAI 兼容 stub，不依赖真实模型）：
 
 ```powershell
-node tests\v0.0.5.2\models-ui-smoke.cjs http://127.0.0.1:8080
-node tests\v0.0.5.2\chat-ui-smoke.cjs http://127.0.0.1:8080
+node tests\v0.0.6.0\models-ui-smoke.cjs http://127.0.0.1:8080
+node tests\v0.0.6.0\chat-ui-smoke.cjs http://127.0.0.1:8080
 ```
 
-前者验证通过 UI 添加模型源、拉取模型、自动识别上下文/多模态、内置 Basalt 可编辑不可删、拉取后不自动加入、紧凑模型行、编辑模型弹窗、滑块最小值 128K、128K/256K/512K/1M/Auto 预设、滑块与输入框/方向键同步、`300K` 简写输入、低于 128K 拒绝、保存/刷新持久化、恢复自动、编辑源保留选择与偏好、删除自定义源；后者验证多轮上下文、流式输出、停止生成、模型切换、头像左右布局、右下角模型选择器、服务器历史（清空本地聊天状态仍恢复）、安全 Markdown、粘贴/拖拽多图和多图消息发送、输入上限裁剪而服务器保留完整历史。详见 [0.0.5.2 公开验收测试](../tests/v0.0.5.2/README.md)。
+前者验证通过 UI 添加模型源、拉取模型、自动识别上下文/多模态、内置 Basalt 可编辑不可删、拉取后不自动加入、紧凑模型行、编辑模型弹窗、滑块与输入框同步、128K 最小值与预设、`300K` 简写、低于 128K 拒绝、保存/刷新持久化、恢复自动、编辑源保留选择与偏好、删除自定义源，以及 **成本/性能星默认 5/5、拖动保存、刷新持久化与清除回默认值**；后者验证多轮上下文、流式输出、停止生成、模型切换、头像左右布局、右下角模型选择器（**Auto 默认选项与手选模型锁定**）、服务器历史（清空本地聊天状态仍恢复）、安全 Markdown、粘贴/拖拽多图和多图消息发送、输入上限裁剪而服务器保留完整历史。详见 [0.0.6.0 公开验收测试](../tests/v0.0.6.0/README.md)。
 
 ### 手工 cURL / PowerShell
 
@@ -320,8 +338,8 @@ Invoke-RestMethod "$base/api/v1/version" -Headers $headers
 
 ## 6. 当前边界与安全限制
 
-- 这是 **0.0.5.2 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。模型源 API key 按发起人当前调试策略**明文**保存/返回，不做隐藏/加密/KMS；企业版才做 SK 隐藏与加密。请限制 workRoot 访问；`/api/v1/models` 会回显明文 key。聊天历史及图片 data URL 也以明文保存在 `<workRoot>/.aether/chat/chat.sqlite`，需与模型源配置和日志同级保护。
+- 这是 **0.0.6.0 早期开发版**：单管理员、内存 Bearer token、无完整 RBAC/SSO、无持久会话、无 TLS、无速率限制或多租户隔离。模型源 API key 按发起人当前调试策略**明文**保存/返回，不做隐藏/加密/KMS；企业版才做 SK 隐藏与加密。请限制 workRoot 访问；`/api/v1/models` 会回显明文 key。聊天历史及图片 data URL 也以明文保存在 `<workRoot>/.aether/chat/chat.sqlite`，需与模型源配置和日志同级保护。
 - `/files` 可读写该进程有权限的任意路径；`/exec` 可执行任意命令/脚本，这是“接管服务器”的能力本身。**只能绑定 `127.0.0.1` 或可信内网**，绝不要把默认示例账号直接暴露到公网；默认密码仅用于开源样板演示，接入真实环境前必须替换。
 - 日志按设计保存完整命令、输出与文件操作信息，可能含敏感内容，应限制工作目录和日志访问权限。
-- 尚未实现动态多源模型路由/熔断、模型驱动规划/ReAct、完整运营者聊天工作台（0.0.5.2 只有带服务器历史、图片输入和发前输入预算裁剪的 Chat Lite 预览，无工具调用/ReAct/摘要式上下文压缩）、长期记忆/上下文压缩、递归式自进化、自主改代码、集群或 MCP 等后续能力；插件宿主只支持 Java 进程内 `ToolProvider`、`ModelProvider` 与 `PricingPolicy`，`ModelRouter`/UI等其余槽位和跨语言插件不在本版。开源版聊天历史按 `user_id` 列隔离但只有单用户，多用户 RBAC 尚未实现。DAG检查点是尽力保存的恢复辅助，不代表外部世界状态绝对一致；Token 账本与价目表在 SQLite/定价文件中持久化，单币种且不自动导入 0.0.4 逐次 JSON。O0 只提供执行事件/时间线/健康接缝，历史记录不回填，完整上下文、Worker/租约、DAG 运营台、集群与审计导出未实现。
+- 0.0.6.0 的 Auto 路由只是确定性复杂度/星级样板：没有学习型路由、成本/速度实时权重、健康度探测或跨请求熔断；不重试被路由目标的上游失败，不向路由插件传递提示词/图片正文/工具参数/SK。模型驱动规划/ReAct、完整运营者聊天工作台（Chat Lite 无工具调用/ReAct/摘要式上下文压缩）、长期记忆/上下文压缩、递归式自进化、自主改代码、集群或 MCP 等仍未实现；插件宿主只支持 Java 进程内 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`，UI 等其他槽位和跨语言插件不在本版。开源版聊天历史按 `user_id` 列隔离但只有单用户，多用户 RBAC 尚未实现。DAG检查点是尽力保存的恢复辅助，不代表外部世界状态绝对一致；Token 账本与价目表在 SQLite/定价文件中持久化，单币种且不自动导入 0.0.4 逐次 JSON。O0 只提供执行事件/时间线/健康接缝，历史记录不回填，完整上下文、Worker/租约、DAG 运营台、集群与审计导出未实现。
 - Vben 管理台修改自 Vben Admin v5.7.0（MIT）。其版权与许可声明保留在源码、`licenses/MIT-Vben.txt`、`THIRD_PARTY_NOTICES.md` 和发行 jar 内。

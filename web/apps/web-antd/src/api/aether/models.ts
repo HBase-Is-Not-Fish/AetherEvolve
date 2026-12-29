@@ -6,6 +6,10 @@ export interface ModelCapabilityView {
   id: string;
   ownedBy?: string;
   selected?: boolean;
+  costStars?: number;
+  performanceStars?: number;
+  costStarsSource?: ModelSourceKind;
+  performanceStarsSource?: ModelSourceKind;
   contextLength: null | number;
   autoContextLength?: null | number;
   contextLengthSource?: ModelSourceKind;
@@ -124,8 +128,10 @@ export function saveModelPreference(
   providerId: string,
   modelId: string,
   patch: {
+    costStars?: null | number;
     contextLength?: null | number;
     multimodal?: boolean | null;
+    performanceStars?: null | number;
     selected?: boolean;
   },
 ) {

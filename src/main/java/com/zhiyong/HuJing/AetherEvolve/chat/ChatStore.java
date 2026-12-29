@@ -365,6 +365,12 @@ public class ChatStore {
         if (patch.containsKey("callId")) {
             updates.put("callId", nullableText(patch.get("callId"), 160, "callId"));
         }
+        if (patch.containsKey("model")) {
+            updates.put("model", patchTargetText(patch.get("model"), 128, "model"));
+        }
+        if (patch.containsKey("providerId")) {
+            updates.put("providerId", patchTargetText(patch.get("providerId"), 128, "providerId"));
+        }
         if (patch.containsKey("durationMs")) {
             updates.put("durationMs", nullableDuration(patch.get("durationMs")));
         }
@@ -416,6 +422,8 @@ public class ChatStore {
                         case "reasoning" -> "reasoning";
                         case "status" -> "status";
                         case "callId" -> "call_id";
+                        case "model" -> "model";
+                        case "providerId" -> "provider_id";
                         case "durationMs" -> "duration_ms";
                         case "usage_json" -> "usage_json";
                         case "error" -> "error";
@@ -678,6 +686,17 @@ public class ChatStore {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CHAT_MESSAGE_PATCH_INVALID", "durationMs必须为非负整数或null");
         }
         return duration;
+    }
+
+    private static String patchTargetText(Object value, int maxLength, String field) {
+        if (!(value instanceof String text) || text.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CHAT_MESSAGE_PATCH_INVALID", field + "必须为非空字符串");
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() > maxLength) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CHAT_MESSAGE_PATCH_INVALID", field + "过长");
+        }
+        return trimmed;
     }
 
     private static void requireUser(String userId) {

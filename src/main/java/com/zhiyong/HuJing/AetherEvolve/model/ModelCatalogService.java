@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 
 import com.zhiyong.HuJing.AetherEvolve.ApiException;
 import com.zhiyong.HuJing.AetherEvolve.WorkRoot;
+import com.zhiyong.HuJing.AetherEvolve.plugin.api.ModelRouteCandidate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -53,7 +54,8 @@ public class ModelCatalogService {
     private record Discovered(List<ModelCapability> models, String discoveredAt, String baseUrl) {
     }
 
-    private record ModelPreference(Long contextLength, Boolean multimodal, Boolean selected) {
+    private record ModelPreference(Long contextLength, Boolean multimodal, Boolean selected, Integer costStars,
+                                   Integer performanceStars) {
     }
 
     public ModelCatalogService(WorkRoot workRoot, ObjectMapper mapper,
@@ -192,6 +194,8 @@ public class ModelCatalogService {
                     item.put("contextLength", model.getValue().contextLength());
                     item.put("multimodal", model.getValue().multimodal());
                     item.put("selected", model.getValue().selected());
+                    item.put("costStars", model.getValue().costStars());
+                    item.put("performanceStars", model.getValue().performanceStars());
                     models.add(item);
                 }
                 if (!models.isEmpty()) {
@@ -203,7 +207,7 @@ public class ModelCatalogService {
             }
             Path file = preferencesFile();
             Files.createDirectories(file.getParent());
-            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 2, "providers", items)).getBytes(StandardCharsets.UTF_8));
+            writeAtomic(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("version", 3, "providers", items)).getBytes(StandardCharsets.UTF_8));
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_CONFIG_SAVE_FAILED", "保存模型能力配置失败: " + exception.getMessage());
         }
@@ -250,8 +254,12 @@ public class ModelCatalogService {
                     Long context = jsonLong(model.path("contextLength"));
                     Boolean multimodal = nullableBoolean(model.path("multimodal"));
                     Boolean selected = nullableBoolean(model.path("selected"));
-                    if (context != null || multimodal != null || selected != null) {
-                        preferences.put(modelId, new ModelPreference(context, multimodal, selected));
+                    Integer costStars = jsonInt(model.path("costStars"));
+                    Integer performanceStars = jsonInt(model.path("performanceStars"));
+                    if (costStars != null && (costStars < 1 || costStars > 10)) costStars = null;
+                    if (performanceStars != null && (performanceStars < 1 || performanceStars > 10)) performanceStars = null;
+                    if (context != null || multimodal != null || selected != null || costStars != null || performanceStars != null) {
+                        preferences.put(modelId, new ModelPreference(context, multimodal, selected, costStars, performanceStars));
                     }
                 }
                 if (!preferences.isEmpty()) modelPreferences.put(providerId, preferences);
@@ -271,7 +279,8 @@ public class ModelCatalogService {
             for (Map.Entry<String, ModelPreference> entry : preferences.entrySet()) {
                 ModelPreference current = entry.getValue();
                 if (current.selected() == null) {
-                    entry.setValue(new ModelPreference(current.contextLength(), current.multimodal(), true));
+                    entry.setValue(new ModelPreference(current.contextLength(), current.multimodal(), true,
+                            current.costStars(), current.performanceStars()));
                     changed = true;
                 }
             }
@@ -280,7 +289,7 @@ public class ModelCatalogService {
             Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(entry.getKey(), key -> new ConcurrentHashMap<>());
             for (ModelCapability model : entry.getValue().models()) {
                 if (!preferences.containsKey(model.id())) {
-                    preferences.put(model.id(), new ModelPreference(null, null, true));
+                    preferences.put(model.id(), new ModelPreference(null, null, true, null, null));
                     changed = true;
                 }
             }
@@ -299,7 +308,7 @@ public class ModelCatalogService {
         boolean changed = false;
         for (ModelCapability model : models) {
             if (!preferences.containsKey(model.id())) {
-                preferences.put(model.id(), new ModelPreference(null, null, false));
+                preferences.put(model.id(), new ModelPreference(null, null, false, null, null));
                 changed = true;
             }
         }
@@ -328,6 +337,18 @@ public class ModelCatalogService {
         if (text.isEmpty()) return null;
         try {
             return Long.parseLong(text);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static Integer jsonInt(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return null;
+        if (node.isNumber()) return node.asInt();
+        String text = node.asText("").trim();
+        if (text.isEmpty()) return null;
+        try {
+            return Integer.parseInt(text);
         } catch (NumberFormatException ignored) {
             return null;
         }
@@ -502,6 +523,12 @@ public class ModelCatalogService {
         item.put("id", model.id());
         item.put("ownedBy", model.ownedBy());
         item.put("selected", preference != null && Boolean.TRUE.equals(preference.selected()));
+        boolean manualCost = preference != null && preference.costStars() != null;
+        boolean manualPerformance = preference != null && preference.performanceStars() != null;
+        item.put("costStars", manualCost ? preference.costStars() : defaultCostStars(model.id()));
+        item.put("performanceStars", manualPerformance ? preference.performanceStars() : defaultPerformanceStars(model.id()));
+        item.put("costStarsSource", manualCost ? "manual" : "default");
+        item.put("performanceStarsSource", manualPerformance ? "manual" : "default");
         item.put("contextLength", context);
         item.put("autoContextLength", autoContext);
         item.put("contextLengthSource", preference != null && preference.contextLength() != null ? "manual" : autoContext != null ? "provider" : "unknown");
@@ -575,12 +602,23 @@ public class ModelCatalogService {
                 selected = Boolean.parseBoolean(text);
             }
         }
+        Integer costStars = existing == null ? null : existing.costStars();
+        Integer performanceStars = existing == null ? null : existing.performanceStars();
+        if (body.containsKey("costStars")) {
+            changed = true;
+            costStars = parseStars(body.get("costStars"), "costStars");
+        }
+        if (body.containsKey("performanceStars")) {
+            changed = true;
+            performanceStars = parseStars(body.get("performanceStars"), "performanceStars");
+        }
         if (!changed) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", "至少提供 contextLength、multimodal 或 selected");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID",
+                    "至少提供 contextLength、multimodal、selected、costStars 或 performanceStars");
         }
         if (selected == null) selected = Boolean.FALSE;
         Map<String, ModelPreference> preferences = modelPreferences.computeIfAbsent(providerId, key -> new ConcurrentHashMap<>());
-        preferences.put(modelId, new ModelPreference(contextLength, multimodal, selected));
+        preferences.put(modelId, new ModelPreference(contextLength, multimodal, selected, costStars, performanceStars));
         persistPreferences();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
@@ -638,6 +676,82 @@ public class ModelCatalogService {
     public List<ModelCapability> discoveredModels(String id) {
         Discovered cache = discovered.get(id);
         return cache == null ? List.of() : cache.models();
+    }
+
+    /**
+     * Known route targets: models from enabled configured sources whose list has been discovered and cached.
+     * This is not a live health probe; it deliberately excludes credentials and prompt content.
+     */
+    public synchronized List<ModelRouteCandidate> routeCandidates() {
+        List<ModelRouteCandidate> result = new ArrayList<>();
+        for (ModelSource source : sources()) {
+            if (!source.enabled()) {
+                continue;
+            }
+            Discovered cache = discovered.get(source.id());
+            if (cache == null) {
+                continue;
+            }
+            for (ModelCapability model : cache.models()) {
+                result.add(routeCandidate(source.id(), model));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private ModelRouteCandidate routeCandidate(String providerId, ModelCapability model) {
+        ModelPreference preference = modelPreferences.getOrDefault(providerId, Map.of()).get(model.id());
+        Long context = preference != null && preference.contextLength() != null ? preference.contextLength() : model.contextLength();
+        boolean manualMultimodal = preference != null && preference.multimodal() != null;
+        boolean autoMultimodal = model.inputModalities().stream().anyMatch(value -> "image".equalsIgnoreCase(value));
+        boolean multimodal = manualMultimodal ? preference.multimodal() : autoMultimodal;
+        boolean selected = preference != null && Boolean.TRUE.equals(preference.selected());
+        int costStars = preference != null && preference.costStars() != null
+                ? preference.costStars() : defaultCostStars(model.id());
+        int performanceStars = preference != null && preference.performanceStars() != null
+                ? preference.performanceStars() : defaultPerformanceStars(model.id());
+        return new ModelRouteCandidate(providerId, "config", model.id(), context, multimodal, selected,
+                costStars, performanceStars);
+    }
+
+    /**
+     * Every model starts at 5/5 cost and performance stars; equal stars keep the caller's default target (no random
+     * rerouting). Operators register the cheap and strong models they care about (1..10 stars). These are editable
+     * routing preferences, not billing facts.
+     */
+    private static int defaultCostStars(String modelId) {
+        return 5;
+    }
+
+    private static int defaultPerformanceStars(String modelId) {
+        return 5;
+    }
+
+    private static Integer parseStars(Object value, String field) {
+        if (value == null || (value instanceof String text && text.isBlank())) {
+            return null;
+        }
+        Integer parsed = null;
+        if (value instanceof Number number) {
+            double raw = number.doubleValue();
+            long integral = number.longValue();
+            if (Double.isFinite(raw) && raw == Math.rint(raw) && integral >= 1 && integral <= 10) {
+                parsed = (int) integral;
+            }
+        } else {
+            String text = String.valueOf(value).trim();
+            try {
+                int number = Integer.parseInt(text);
+                if (number >= 1 && number <= 10) {
+                    parsed = number;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (parsed == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_CONFIG_INVALID", field + "必须为1..10整数或留空");
+        }
+        return parsed;
     }
 
     private static String normalizeBaseUrl(String value) {

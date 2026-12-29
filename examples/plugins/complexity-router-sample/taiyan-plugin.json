@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 1,
+  "id": "taiyan.official.complexity-router",
+  "name": "Complexity Router Sample",
+  "version": "1.0.0",
+  "apiVersion": "0.1",
+  "coreRange": ">=0.0.6.0 <0.1.0",
+  "entrypoints": {
+    "java": {
+      "kind": "in-process",
+      "mainClass": "taiyan.official.router.ComplexityRouterPlugin"
+    }
+  },
+  "slots": [
+    "ModelRouter"
+  ],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "throw"
+        ],
+        "default": "normal",
+        "description": "throw intentionally fails routing so fallback to the built-in complexity router can be demonstrated"
+      }
+    }
+  },
+  "license": "Apache-2.0",
+  "description": "Official reference ModelRouter sample: for simple requests choose the candidate with the lowest user-registered costStars, for complex requests choose the highest performanceStars (ties prefer higher performance/lower cost, then the caller's default target). With the Basalt starter ratings simple requests go to Qwen4-35B-A3B and complex requests to Qwen3.8-Flash-Next. mode=throw demonstrates fallback to the built-in complexity router."
+}
