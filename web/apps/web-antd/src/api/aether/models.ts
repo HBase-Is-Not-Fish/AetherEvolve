@@ -148,7 +148,7 @@ export function cancelModelCall(callId: string) {
 
 export function formatContextLength(value: null | number | undefined) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '未识别';
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1024) return `${Math.round(value / 1024)}K`;
+  if (value % (1024 * 1024) === 0) return `${value / (1024 * 1024)}M`;
+  if (value % 1024 === 0) return `${value / 1024}K`;
   return String(value);
 }

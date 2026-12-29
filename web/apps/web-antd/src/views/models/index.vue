@@ -17,9 +17,12 @@ import {
 
 defineOptions({ name: 'AetherModelsPage' });
 
-interface ModelDraft {
+interface ModelEditForm {
   autoContext: boolean;
+  contextError: string;
+  contextText: string;
   contextValue: number;
+  error: string;
   multimodal: boolean;
 }
 
@@ -38,10 +41,16 @@ interface ContextPreset {
   value: null | number;
 }
 
-const CONTEXT_MIN = 16 * 1024;
+interface EditingModel {
+  model: ModelCapabilityView;
+  provider: ModelProviderView;
+}
+
+const CONTEXT_MIN = 128 * 1024;
 const CONTEXT_MAX = 2 * 1024 * 1024;
-const CONTEXT_STEP = 8 * 1024;
 const CONTEXT_DEFAULT = 128 * 1024;
+const CONTEXT_KEY_STEP = 1024;
+const CONTEXT_PAGE_STEP = 64 * 1024;
 const CONTEXT_PRESETS: ContextPreset[] = [
   { label: '128K', value: 128 * 1024 },
   { label: '256K', value: 256 * 1024 },
@@ -59,9 +68,10 @@ const editingId = ref<null | string>(null);
 const savingProvider = ref(false);
 const formError = ref('');
 const busyProviders = reactive<Record<string, boolean>>({});
-const savingSettings = reactive<Record<string, boolean>>({});
 const savingSelection = reactive<Record<string, boolean>>({});
-const modelDrafts = reactive<Record<string, ModelDraft>>({});
+const modelEditorOpen = ref(false);
+const editingModel = ref<EditingModel | null>(null);
+const savingModelSettings = ref(false);
 const form = reactive<ProviderForm>({
   id: '',
   displayName: '',
@@ -71,6 +81,14 @@ const form = reactive<ProviderForm>({
   timeoutMs: 300000,
   enabled: true,
 });
+const modelForm = reactive<ModelEditForm>({
+  autoContext: true,
+  contextError: '',
+  contextText: '',
+  contextValue: CONTEXT_MIN,
+  error: '',
+  multimodal: false,
+});
 
 function modelKey(providerId: string, modelId: string) {
   return `${providerId}::${modelId}`;
@@ -78,64 +96,176 @@ function modelKey(providerId: string, modelId: string) {
 
 function clampContext(value: number) {
   const numeric = Number.isFinite(value) ? value : CONTEXT_DEFAULT;
-  return Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, Math.round(numeric / CONTEXT_STEP) * CONTEXT_STEP));
+  return Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, Math.round(numeric)));
 }
 
-function draftFor(providerId: string, model: ModelCapabilityView): ModelDraft {
-  const key = modelKey(providerId, model.id);
-  let draft = modelDrafts[key];
-  if (!draft) {
-    const autoContext = model.contextLengthSource !== 'manual' || model.contextLength === null || model.contextLength === undefined;
-    const effective = model.contextLength ?? model.autoContextLength ?? CONTEXT_DEFAULT;
-    draft = {
-      autoContext,
-      contextValue: clampContext(effective),
-      multimodal: Boolean(model.multimodal),
-    };
-    modelDrafts[key] = draft;
+function formatCapacity(value: number) {
+  if (value % (1024 * 1024) === 0) return `${value / (1024 * 1024)}M`;
+  if (value % 1024 === 0) return `${value / 1024}K`;
+  return String(value);
+}
+
+function parseCapacity(text: string) {
+  const match = /^(\d+(?:\.\d+)?)([km])?$/i.exec(text.trim());
+  if (!match) return Number.NaN;
+  const suffix = match[2]?.toLowerCase();
+  const scale = suffix === 'm' ? 1024 * 1024 : suffix === 'k' ? 1024 : 1;
+  const scaled = Number(match[1]) * scale;
+  const rounded = Math.round(scaled);
+  return Math.abs(scaled - rounded) < 1e-6 ? rounded : scaled;
+}
+
+function clampSliderContext(value: number) {
+  return clampContext(Math.round(value / CONTEXT_KEY_STEP) * CONTEXT_KEY_STEP);
+}
+
+function autoContextValue() {
+  return editingModel.value?.model.autoContextLength ?? CONTEXT_MIN;
+}
+
+function contextSliderValue() {
+  return modelForm.autoContext
+    ? clampContext(autoContextValue())
+    : clampContext(modelForm.contextValue);
+}
+
+function contextInputPlaceholder() {
+  const model = editingModel.value?.model;
+  if (!model) return '留空 = 自动';
+  return `自动（${formatContextLength(model.autoContextLength)}）`;
+}
+
+function contextStateLabel() {
+  if (modelForm.autoContext) return `自动 · ${formatContextLength(autoContextValue())}`;
+  if (modelForm.contextError) return '手动 · 待修正';
+  return `手动 · ${formatCapacity(modelForm.contextValue)}`;
+}
+
+function contextPresetActive(preset: ContextPreset) {
+  if (preset.value === null) return modelForm.autoContext;
+  return !modelForm.autoContext && modelForm.contextValue === preset.value;
+}
+
+function clearModelFormErrors() {
+  modelForm.contextError = '';
+  modelForm.error = '';
+}
+
+function openModelEditor(provider: ModelProviderView, model: ModelCapabilityView) {
+  editingModel.value = { provider, model };
+  const manual = model.contextLengthSource === 'manual' && typeof model.contextLength === 'number';
+  modelForm.autoContext = !manual;
+  modelForm.multimodal = Boolean(model.multimodal);
+  clearModelFormErrors();
+  if (manual) {
+    modelForm.contextValue = model.contextLength as number;
+    modelForm.contextText = formatCapacity(model.contextLength as number);
+    if ((model.contextLength as number) < CONTEXT_MIN || (model.contextLength as number) > CONTEXT_MAX) {
+      modelForm.contextError = `旧手动值 ${formatCapacity(model.contextLength as number)} 超出当前手动范围 ${formatCapacity(CONTEXT_MIN)}–${formatCapacity(CONTEXT_MAX)}，请调整或选择 Auto。`;
+    }
+  } else {
+    modelForm.contextValue = clampContext(autoContextValue());
+    modelForm.contextText = '';
   }
-  return draft;
+  modelEditorOpen.value = true;
 }
 
-function setContextDraft(providerId: string, model: ModelCapabilityView, event: Event) {
-  const draft = draftFor(providerId, model);
-  draft.contextValue = clampContext(Number((event.target as HTMLInputElement).value));
-  draft.autoContext = false;
+function closeModelEditor() {
+  if (savingModelSettings.value) return;
+  modelEditorOpen.value = false;
+  editingModel.value = null;
 }
 
-function setContextPreset(providerId: string, model: ModelCapabilityView, preset: ContextPreset) {
-  const draft = draftFor(providerId, model);
+function setContextAuto() {
+  modelForm.autoContext = true;
+  modelForm.contextText = '';
+  modelForm.contextValue = clampContext(autoContextValue());
+  clearModelFormErrors();
+}
+
+function setContextPreset(preset: ContextPreset) {
+  clearModelFormErrors();
   if (preset.value === null) {
-    const autoValue = model.autoContextLength ?? CONTEXT_DEFAULT;
-    draft.contextValue = clampContext(autoValue);
-    draft.autoContext = true;
+    setContextAuto();
     return;
   }
-  draft.contextValue = preset.value;
-  draft.autoContext = false;
+  modelForm.autoContext = false;
+  modelForm.contextValue = preset.value;
+  modelForm.contextText = formatCapacity(preset.value);
 }
 
-function contextPresetActive(draft: ModelDraft, preset: ContextPreset) {
-  if (preset.value === null) return draft.autoContext;
-  return !draft.autoContext && draft.contextValue === preset.value;
+function setManualContext(value: number) {
+  modelForm.autoContext = false;
+  modelForm.contextValue = value;
+  modelForm.contextText = formatCapacity(value);
+  clearModelFormErrors();
 }
 
-function contextSummary(model: ModelCapabilityView, draft: ModelDraft) {
-  if (draft.autoContext) return `自动 · ${formatContextLength(model.autoContextLength)}`;
-  return `手动 · ${formatContextLength(draft.contextValue)}`;
-}
-
-function setMultimodalDraft(providerId: string, model: ModelCapabilityView, event: Event) {
-  draftFor(providerId, model).multimodal = (event.target as HTMLInputElement).checked;
-}
-
-function resetDrafts(data: ModelsOverview) {
-  for (const key of Object.keys(modelDrafts)) delete modelDrafts[key];
-  for (const provider of data.providers ?? []) {
-    for (const model of provider.models ?? []) {
-      draftFor(provider.id, model);
-    }
+function onContextTextInput(event: Event) {
+  const text = (event.target as HTMLInputElement).value;
+  modelForm.contextText = text;
+  modelForm.error = '';
+  if (!text.trim()) {
+    setContextAuto();
+    return;
   }
+  modelForm.autoContext = false;
+  const parsed = parseCapacity(text);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    modelForm.contextError = '请输入整数 token 数，或 256K、512K、1M 这类写法。';
+    return;
+  }
+  if (parsed < CONTEXT_MIN || parsed > CONTEXT_MAX) {
+    modelForm.contextError = `手动范围是 ${formatCapacity(CONTEXT_MIN)}–${formatCapacity(CONTEXT_MAX)}（${CONTEXT_MIN}–${CONTEXT_MAX} tokens）。`;
+    return;
+  }
+  modelForm.contextError = '';
+  modelForm.contextValue = parsed;
+}
+
+function onContextSliderInput(event: Event) {
+  setManualContext(clampSliderContext(Number((event.target as HTMLInputElement).value)));
+}
+
+function onContextSliderKeydown(event: KeyboardEvent) {
+  let next: null | number = null;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = modelForm.contextValue - CONTEXT_KEY_STEP;
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = modelForm.contextValue + CONTEXT_KEY_STEP;
+  else if (event.key === 'PageDown') next = modelForm.contextValue - CONTEXT_PAGE_STEP;
+  else if (event.key === 'PageUp') next = modelForm.contextValue + CONTEXT_PAGE_STEP;
+  else if (event.key === 'Home') next = CONTEXT_MIN;
+  else if (event.key === 'End') next = CONTEXT_MAX;
+  if (next === null) return;
+  event.preventDefault();
+  setManualContext(clampContext(next));
+}
+
+function resetModelEditorToAuto() {
+  const model = editingModel.value?.model;
+  if (!model) return;
+  setContextAuto();
+  modelForm.multimodal = Boolean(model.autoMultimodal);
+  clearModelFormErrors();
+}
+
+function modelRowContextLabel(model: ModelCapabilityView) {
+  const manual = model.contextLengthSource === 'manual';
+  const value = manual ? model.contextLength : model.autoContextLength;
+  return `输入 ${manual ? '手动' : '自动'} ${formatContextLength(value)}`;
+}
+
+function modelRowImageLabel(model: ModelCapabilityView) {
+  if (model.multimodalSource === 'manual') return `图片输入 ${model.multimodal ? '手动开启' : '手动关闭'}`;
+  return `图片输入 ${model.multimodal ? '自动支持' : '自动不支持'}`;
+}
+
+function modelRowSummary(model: ModelCapabilityView) {
+  return `${modelRowContextLabel(model)} · ${modelRowImageLabel(model)}`;
+}
+
+function setMultimodalDraft(event: Event) {
+  modelForm.multimodal = (event.target as HTMLInputElement).checked;
+  modelForm.error = '';
 }
 
 function sourceLabel(source?: string) {
@@ -157,7 +287,6 @@ async function loadOverview() {
   try {
     const data = await getModelsOverview();
     overview.value = data;
-    resetDrafts(data);
     pageError.value = '';
   } catch (error) {
     pageError.value = error instanceof Error ? error.message : String(error);
@@ -276,39 +405,26 @@ async function removeProvider(provider: ModelProviderView) {
   }
 }
 
-async function saveModel(provider: ModelProviderView, model: ModelCapabilityView) {
-  const key = modelKey(provider.id, model.id);
-  const draft = draftFor(provider.id, model);
-  const contextLength = draft.autoContext ? null : clampContext(draft.contextValue);
+async function saveModelEditor() {
+  if (savingModelSettings.value || !editingModel.value || modelForm.contextError) return;
+  const { provider, model } = editingModel.value;
+  const contextLength = modelForm.autoContext ? null : modelForm.contextValue;
   const autoMultimodal = Boolean(model.autoMultimodal);
-  const multimodalOverride = draft.multimodal === autoMultimodal ? null : draft.multimodal;
-  savingSettings[key] = true;
+  const multimodalOverride = modelForm.multimodal === autoMultimodal ? null : modelForm.multimodal;
+  savingModelSettings.value = true;
+  modelForm.error = '';
   pageError.value = '';
   notice.value = '';
   try {
     await saveModelPreference(provider.id, model.id, { contextLength, multimodal: multimodalOverride });
-    notice.value = `已保存模型 ${model.id} 的输入上下文与多模态设置；是否加入聊天由上方勾选单独控制。`;
+    notice.value = `已保存模型 ${model.id} 的输入上下文与图片输入设置；是否加入聊天仍由列表勾选单独控制。`;
+    modelEditorOpen.value = false;
+    editingModel.value = null;
     await loadOverview();
   } catch (error) {
-    pageError.value = error instanceof Error ? error.message : String(error);
+    modelForm.error = error instanceof Error ? error.message : String(error);
   } finally {
-    savingSettings[key] = false;
-  }
-}
-
-async function resetModel(provider: ModelProviderView, model: ModelCapabilityView) {
-  const key = modelKey(provider.id, model.id);
-  savingSettings[key] = true;
-  pageError.value = '';
-  notice.value = '';
-  try {
-    await saveModelPreference(provider.id, model.id, { contextLength: null, multimodal: null });
-    notice.value = `已恢复模型 ${model.id} 的自动识别值；仍保留它是否加入聊天的选择。`;
-    await loadOverview();
-  } catch (error) {
-    pageError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    savingSettings[key] = false;
+    savingModelSettings.value = false;
   }
 }
 
@@ -340,7 +456,7 @@ onMounted(async () => {
 <template>
   <Page
     title="模型"
-    description="配置 OpenAI 兼容模型源，拉取后由你勾选要加入聊天的模型，并用滑块设置输入上下文上限；输出长度不在本页设置。"
+    description="配置 OpenAI 兼容模型源，拉取后由你勾选要加入聊天的模型；模型卡片保持紧凑，点击“编辑模型”在弹窗中用滑块和输入框配置输入上下文上限。输出长度不在本页设置。"
   >
     <template #extra>
       <div class="flex flex-wrap items-center gap-2">
@@ -466,118 +582,42 @@ onMounted(async () => {
             <h4 class="text-sm font-semibold text-foreground">
               模型（{{ provider.models?.length ?? 0 }}）· 已加入聊天 {{ selectedCount(provider) }}
             </h4>
-            <span class="text-xs text-muted-foreground">拉取不会自动加入聊天。勾选“加入聊天”后，聊天页的模型下拉框才会出现该模型。</span>
+            <span class="text-xs text-muted-foreground">拉取不会自动加入聊天。勾选“加入聊天”后，聊天页才会显示；详细参数在“编辑模型”弹窗中修改。</span>
           </div>
           <div v-if="!provider.models?.length" class="mt-3 text-sm text-muted-foreground">
             尚未拉取模型清单。点击“拉取模型清单”读取此模型源当前可用的模型；拉取后需要自行勾选。
           </div>
-          <div v-else class="mt-3 space-y-3">
+          <div v-else class="mt-3 divide-y divide-border overflow-hidden rounded-lg border border-border bg-background-deep/40">
             <div
               v-for="model in provider.models"
               :key="model.id"
-              class="rounded-lg border border-border bg-background-deep/40 p-3"
+              class="flex flex-wrap items-center gap-3 px-3 py-3"
               :data-model-id="model.id"
             >
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <label class="inline-flex items-center gap-2 text-xs font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      class="h-4 w-4 accent-primary"
-                      :checked="Boolean(model.selected)"
-                      :disabled="savingSelection[modelKey(provider.id, model.id)]"
-                      :aria-label="`将模型 ${model.id} 加入聊天`"
-                      @change="toggleSelected(provider, model, $event)"
-                    />
-                    {{ model.selected ? '已加入聊天' : '加入聊天' }}
-                  </label>
-                  <div class="mt-1 break-all font-mono text-xs font-medium text-foreground">{{ model.id }}</div>
-                  <div v-if="model.ownedBy" class="mt-1 text-xs text-muted-foreground">{{ model.ownedBy }}</div>
-                  <div v-if="model.inputModalities?.length" class="mt-1 text-[11px] text-muted-foreground">
-                    自动识别输入模态：{{ model.inputModalities.join(' / ') }}
-                  </div>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <label class="inline-flex items-center gap-2 text-xs text-foreground">
-                    <input
-                      type="checkbox"
-                      class="h-4 w-4 accent-primary"
-                      :checked="draftFor(provider.id, model).multimodal"
-                      :aria-label="`模型 ${model.id} 支持图片输入`"
-                      @change="setMultimodalDraft(provider.id, model, $event)"
-                    />
-                    支持图片输入
-                  </label>
-                  <button
-                    type="button"
-                    class="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                    :disabled="savingSettings[modelKey(provider.id, model.id)]"
-                    @click="saveModel(provider, model)"
-                  >
-                    {{ savingSettings[modelKey(provider.id, model.id)] ? '保存中…' : '保存设置' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-8 rounded-md border border-border bg-background-deep px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
-                    :disabled="savingSettings[modelKey(provider.id, model.id)]"
-                    @click="resetModel(provider, model)"
-                  >
-                    恢复自动
-                  </button>
-                </div>
-              </div>
-
-              <div class="mt-3 border-t border-border pt-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="text-xs text-foreground">
-                    输入上下文上限
-                    <span class="ml-1 font-mono text-[11px] text-primary">{{ contextSummary(model, draftFor(provider.id, model)) }}</span>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5" role="group" :aria-label="`模型 ${model.id} 上下文预设`">
-                    <button
-                      v-for="preset in CONTEXT_PRESETS"
-                      :key="preset.label"
-                      type="button"
-                      class="h-7 rounded-md border px-2 font-mono text-[11px] transition-colors"
-                      :class="contextPresetActive(draftFor(provider.id, model), preset) ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border bg-background text-muted-foreground hover:border-primary/50 hover:text-primary'"
-                      :aria-pressed="contextPresetActive(draftFor(provider.id, model), preset)"
-                      :data-context-preset="preset.label"
-                      :disabled="savingSettings[modelKey(provider.id, model.id)]"
-                      @click="setContextPreset(provider.id, model, preset)"
-                    >
-                      {{ preset.label }}
-                    </button>
-                  </div>
-                </div>
+              <label class="inline-flex shrink-0 items-center gap-2 text-xs font-medium text-foreground">
                 <input
-                  type="range"
-                  class="mt-3 h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-                  :value="draftFor(provider.id, model).contextValue"
-                  :min="CONTEXT_MIN"
-                  :max="CONTEXT_MAX"
-                  :step="CONTEXT_STEP"
-                  :disabled="savingSettings[modelKey(provider.id, model.id)]"
-                  :aria-label="`模型 ${model.id} 输入上下文上限`"
-                  :aria-valuetext="contextSummary(model, draftFor(provider.id, model))"
-                  @input="setContextDraft(provider.id, model, $event)"
+                  type="checkbox"
+                  class="h-4 w-4 accent-primary"
+                  :checked="Boolean(model.selected)"
+                  :disabled="savingSelection[modelKey(provider.id, model.id)]"
+                  :aria-label="`将模型 ${model.id} 加入聊天`"
+                  @change="toggleSelected(provider, model, $event)"
                 />
-                <div class="mt-1 flex justify-between font-mono text-[10px] text-muted-foreground">
-                  <span>16K</span>
-                  <span>128K</span>
-                  <span>256K</span>
-                  <span>512K</span>
-                  <span>1M</span>
-                  <span>2M</span>
-                </div>
-                <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-                  <span>自动识别：{{ formatContextLength(model.autoContextLength) }}</span>
-                  <span>上下文来源：{{ sourceLabel(model.contextLengthSource) }}</span>
-                  <span>多模态：{{ model.multimodalSource === 'manual' ? '手动' : model.autoMultimodal ? '自动识别为支持' : '自动识别为不支持' }}</span>
-                </div>
-                <div class="mt-1 text-[11px] leading-5 text-muted-foreground">
-                  这是发送给模型的输入预算换算用的上下文上限；聊天页会据此省略较早历史以控制成本。不设置输出长度，避免异常截断。
-                </div>
+                {{ model.selected ? '已加入聊天' : '加入聊天' }}
+              </label>
+              <div class="min-w-0 flex-1">
+                <div class="break-all font-mono text-xs font-medium text-foreground">{{ model.id }}</div>
+                <div v-if="model.ownedBy" class="mt-0.5 text-[11px] text-muted-foreground">{{ model.ownedBy }}</div>
+                <div class="mt-0.5 text-[11px] text-muted-foreground">{{ modelRowSummary(model) }}</div>
               </div>
+              <button
+                type="button"
+                class="h-8 shrink-0 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                :aria-label="`编辑模型 ${model.id} 配置`"
+                @click="openModelEditor(provider, model)"
+              >
+                编辑模型
+              </button>
             </div>
           </div>
         </div>
@@ -695,6 +735,154 @@ onMounted(async () => {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <div
+      v-if="modelEditorOpen && editingModel"
+      class="fixed inset-0 z-[1100] flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="编辑模型配置"
+    >
+      <div class="w-full max-w-2xl rounded-lg border border-border bg-card p-5 shadow-xl">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h3 class="text-base font-semibold text-foreground">编辑模型</h3>
+            <div class="mt-1 break-all font-mono text-xs text-foreground">{{ editingModel.model.id }}</div>
+            <div class="mt-0.5 text-[11px] text-muted-foreground">{{ editingModel.provider.displayName }} / {{ editingModel.provider.id }}</div>
+          </div>
+          <button type="button" class="shrink-0 text-sm text-muted-foreground hover:text-foreground" @click="closeModelEditor">关闭</button>
+        </div>
+
+        <div v-if="modelForm.contextError || modelForm.error" class="mt-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400" role="alert">
+          {{ modelForm.contextError || modelForm.error }}
+        </div>
+
+        <div class="mt-4 space-y-4">
+          <div>
+            <label for="model-context-input" class="text-xs font-medium text-foreground">输入上下文上限</label>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+              <input
+                id="model-context-input"
+                type="text"
+                inputmode="text"
+                autocomplete="off"
+                spellcheck="false"
+                class="h-9 w-48 rounded-md border border-border bg-background px-3 font-mono text-sm text-foreground outline-none focus:border-primary disabled:opacity-60"
+                :value="modelForm.contextText"
+                :placeholder="contextInputPlaceholder()"
+                :disabled="savingModelSettings"
+                @input="onContextTextInput"
+              />
+              <span class="text-xs text-muted-foreground">tokens</span>
+              <span class="ml-auto rounded-full border border-border bg-background-deep px-2 py-0.5 font-mono text-[11px] text-primary">
+                {{ contextStateLabel() }}
+              </span>
+            </div>
+            <div class="mt-1 text-[11px] leading-5 text-muted-foreground">
+              留空即自动（{{ formatContextLength(editingModel.model.autoContextLength) }}）；可直接输入 <code>256K</code>、<code>1M</code> 或精确 token 数（K=1024）。手动范围 {{ formatCapacity(CONTEXT_MIN) }}–{{ formatCapacity(CONTEXT_MAX) }}。
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-border bg-background-deep/50 p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs text-foreground">
+                滑块微调
+                <span class="ml-1 font-mono text-[11px] text-muted-foreground">{{ formatCapacity(CONTEXT_MIN) }}–{{ formatCapacity(CONTEXT_MAX) }}</span>
+              </span>
+              <span class="font-mono text-[11px] text-primary">{{ contextStateLabel() }}</span>
+            </div>
+            <input
+              id="model-context-slider"
+              type="range"
+              class="mt-3 h-2 w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+              :value="contextSliderValue()"
+              :min="CONTEXT_MIN"
+              :max="CONTEXT_MAX"
+              step="1"
+              :disabled="savingModelSettings || modelForm.autoContext"
+              aria-label="输入上下文上限滑块"
+              :aria-valuetext="contextStateLabel()"
+              @input="onContextSliderInput"
+              @keydown="onContextSliderKeydown"
+            />
+            <div class="mt-1 flex justify-between font-mono text-[10px] text-muted-foreground">
+              <span>{{ formatCapacity(CONTEXT_MIN) }}</span>
+              <span>{{ formatCapacity(CONTEXT_MAX) }}</span>
+            </div>
+            <div v-if="modelForm.autoContext" class="mt-2 text-[11px] leading-5 text-muted-foreground">
+              当前使用自动识别。选择下面的 128K/256K/512K/1M 预设，或在上方输入框填写具体数值后，会切换为手动。
+            </div>
+            <div v-else class="mt-2 text-[11px] leading-5 text-muted-foreground">
+              拖动滑块按 1K 微调；方向键 ±1K，PageUp/PageDown ±64K，Home/End 到最小/最大值。
+            </div>
+            <div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="输入上下文预设">
+              <button
+                v-for="preset in CONTEXT_PRESETS"
+                :key="preset.label"
+                type="button"
+                class="h-7 rounded-md border px-2 font-mono text-[11px] transition-colors disabled:opacity-50"
+                :class="contextPresetActive(preset) ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border bg-background text-muted-foreground hover:border-primary/50 hover:text-primary'"
+                :aria-pressed="contextPresetActive(preset)"
+                :data-context-preset="preset.label"
+                :disabled="savingModelSettings"
+                @click="setContextPreset(preset)"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="inline-flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                class="h-4 w-4 accent-primary"
+                :checked="modelForm.multimodal"
+                :disabled="savingModelSettings"
+                @change="setMultimodalDraft"
+              />
+              支持图片输入
+            </label>
+            <div class="mt-1 text-[11px] leading-5 text-muted-foreground">
+              自动识别：{{ editingModel.model.autoMultimodal ? '支持图片' : '不支持图片' }} · 当前来源：{{ sourceLabel(editingModel.model.multimodalSource) }}。与自动值相同的选择会保持自动。
+            </div>
+          </div>
+
+          <div class="rounded-md border border-border bg-background-deep px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+            “恢复自动识别”只重置输入上下文与图片输入选项，不改变列表里的“加入聊天”选择。输出长度不设置，避免异常截断。
+          </div>
+        </div>
+
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+          <button
+            type="button"
+            class="h-9 rounded-md border border-border bg-background-deep px-3 text-sm font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
+            :disabled="savingModelSettings"
+            @click="resetModelEditorToAuto"
+          >
+            恢复自动识别
+          </button>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="h-9 rounded-md border border-border bg-background-deep px-4 text-sm font-medium text-foreground disabled:opacity-50"
+              :disabled="savingModelSettings"
+              @click="closeModelEditor"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="savingModelSettings || Boolean(modelForm.contextError)"
+              @click="saveModelEditor"
+            >
+              {{ savingModelSettings ? '保存中…' : '保存设置' }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </Page>

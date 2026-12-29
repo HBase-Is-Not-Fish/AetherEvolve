@@ -45,6 +45,23 @@ async function waitForModelCard(page, id) {
   await page.locator(`section[data-provider-id="${id}"] [data-model-id="ui-fast"]`).waitFor({ state: 'visible', timeout: 15000 });
 }
 
+function editorDialog(page) {
+  return page.getByRole('dialog', { name: '编辑模型配置' });
+}
+
+async function openEditor(page, provider, modelId) {
+  const row = page.locator(`section[data-provider-id="${provider}"] [data-model-id="${modelId}"]`);
+  await row.getByRole('button', { name: `编辑模型 ${modelId} 配置`, exact: true }).click();
+  const dialog = editorDialog(page);
+  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+  return dialog;
+}
+
+async function saveEditor(page, dialog) {
+  await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+}
+
 (async () => {
   const stub = await startStubServer();
   let browser;
@@ -80,7 +97,6 @@ async function waitForModelCard(page, id) {
     const builtinDelete = builtin.getByRole('button', { name: '内置 Basalt 模型源不可删除' });
     assert(await builtinDelete.isVisible(), 'built-in delete guard is missing');
     assert(await builtinDelete.isDisabled(), 'built-in Basalt delete button must be disabled');
-    assert(await builtin.getByRole('button', { name: '编辑', exact: true }).isVisible(), 'built-in Basalt edit button is missing');
     await builtin.getByRole('button', { name: '编辑', exact: true }).click();
     await page.getByRole('heading', { name: '编辑模型源' }).waitFor({ timeout: 5000 });
     assert(await page.locator('#model-source-base-url').isEditable(), 'built-in base URL (IP/port) must be editable');
@@ -103,13 +119,16 @@ async function waitForModelCard(page, id) {
     let cardText = await card.innerText();
     assert(cardText.includes(apiKey), 'plaintext SK is not shown');
     assert(cardText.includes('ui-fast') && cardText.includes('ui-vision'), 'discovered test models missing');
-    assert(cardText.includes('自动识别：16K') && cardText.includes('自动识别：32K'), 'auto context detection missing');
+    assert(cardText.includes('输入 自动 16K') && cardText.includes('输入 自动 32K'), 'compact auto context summary missing');
+    assert(cardText.includes('图片输入 自动不支持') && cardText.includes('图片输入 自动支持'), 'compact multimodal summary missing');
     assert(cardText.includes('已加入聊天 0'), 'discovered models must not join chat automatically');
-    const fastModel = card.locator('[data-model-id="ui-fast"]');
-    const fastJoin = fastModel.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' });
+    assert((await card.locator('input[type="range"]').count()) === 0, 'model cards must not expose sliders inline');
+    assert((await card.getByRole('button', { name: /^编辑模型 .* 配置$/ }).count()) === 2, 'each model should have one edit button');
+    const fastRow = card.locator('[data-model-id="ui-fast"]');
+    const fastJoin = fastRow.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' });
     assert(!(await fastJoin.isChecked()), 'ui-fast should start unselected');
     assert(!(await card.locator('[data-model-id="ui-vision"]').getByRole('checkbox', { name: '将模型 ui-vision 加入聊天' }).isChecked()), 'ui-vision should start unselected');
-    console.log('UI_MODEL_SOURCE_ADD_DISCOVER_SELECTABLE_OK');
+    console.log('UI_MODEL_SOURCE_ADD_DISCOVER_COMPACT_OK');
 
     await fastJoin.check();
     await page.waitForFunction(() => {
@@ -118,72 +137,104 @@ async function waitForModelCard(page, id) {
     }, null, { timeout: 15000 });
     console.log('UI_MODEL_SELECT_CHAT_OK');
 
-    const slider = fastModel.locator('input[type="range"]');
-    assert((await slider.inputValue()) === '16384', 'auto context slider value not initialized from discovery');
-    assert((await slider.getAttribute('aria-valuetext')) === '自动 · 16K', 'auto slider label missing');
-    await slider.focus();
-    await slider.press('ArrowRight');
-    await page.waitForFunction(() => {
-      const input = document.querySelector('section[data-provider-id^="models-ui-"] [data-model-id="ui-fast"] input[type="range"]');
-      return input && input.getAttribute('aria-valuetext') === '手动 · 24K';
-    }, null, { timeout: 5000 });
-    assert((await fastModel.locator('[data-context-preset="Auto"]').getAttribute('aria-pressed')) === 'false', 'dragging the slider should switch from Auto to manual');
-    assert((await fastModel.locator('[data-context-preset="Auto"]').isVisible()), 'Auto preset button missing');
-    for (const [label, value] of [['128K', '131072'], ['256K', '262144'], ['512K', '524288'], ['1M', '1048576']]) {
-      await fastModel.locator(`[data-context-preset="${label}"]`).click();
-      assert((await slider.inputValue()) === value, `${label} preset did not set ${value}`);
-      assert((await fastModel.locator(`[data-context-preset="${label}"]`).getAttribute('aria-pressed')) === 'true', `${label} preset not highlighted`);
+    let dialog = await openEditor(page, providerId, 'ui-fast');
+    assert((await dialog.getByRole('heading', { name: '编辑模型', exact: true }).isVisible()), 'model editor modal heading missing');
+    const contextInput = dialog.locator('#model-context-input');
+    const contextSlider = dialog.locator('#model-context-slider');
+    assert((await contextInput.inputValue()) === '', 'auto mode should leave the manual input empty');
+    assert((await contextInput.getAttribute('placeholder')) === '自动（16K）', 'auto placeholder should show the detected 16K value');
+    assert((await contextSlider.getAttribute('min')) === '131072', 'slider minimum must be 128K (131072)');
+    assert((await contextSlider.getAttribute('max')) === '2097152', 'slider maximum should be 2M');
+    assert(await contextSlider.isDisabled(), 'slider should be disabled while using Auto');
+    assert((await dialog.locator('[data-context-preset="Auto"]').getAttribute('aria-pressed')) === 'true', 'Auto preset should be active initially');
+    assert((await dialog.locator('input[aria-label*="输出长度"]').count()) === 0, 'there must be no output-length control');
+    assert((await dialog.innerText()).includes('输出长度不设置'), 'output-length safety note missing');
+    for (const [label, inputValue, tokens] of [['128K', '128K', '131072'], ['256K', '256K', '262144'], ['512K', '512K', '524288'], ['1M', '1M', '1048576']]) {
+      await dialog.locator(`[data-context-preset="${label}"]`).click();
+      assert((await contextInput.inputValue()) === inputValue, `${label} preset did not fill the input`);
+      assert((await contextSlider.inputValue()) === tokens, `${label} preset did not align the slider`);
+      assert((await contextSlider.getAttribute('aria-valuetext')) === `手动 · ${label}`, `${label} slider label is inconsistent`);
     }
-    await fastModel.locator('[data-context-preset="Auto"]').click();
-    assert((await slider.inputValue()) === '16384', 'Auto preset did not return to the detected context');
-    assert((await slider.getAttribute('aria-valuetext')) === '自动 · 16K', 'Auto preset label did not reset');
-    await fastModel.locator('[data-context-preset="128K"]').click();
-    assert((await slider.inputValue()) === '131072', '128K preset did not set 131072');
-    assert((await page.locator('input[aria-label*="输出长度"]').count()) === 0, 'there must be no output-length control');
-    assert(cardText.includes('不设置输出长度'), 'output-length safety note missing');
-    const multimodalCheckbox = fastModel.getByRole('checkbox', { name: '模型 ui-fast 支持图片输入' });
+    await dialog.locator('[data-context-preset="Auto"]').click();
+    assert((await contextInput.inputValue()) === '', 'Auto preset did not clear the manual input');
+    assert(await contextSlider.isDisabled(), 'Auto preset did not disable the slider');
+    await dialog.locator('[data-context-preset="128K"]').click();
+    assert((await contextInput.inputValue()) === '128K', '128K preset did not set the input');
+    await contextSlider.focus();
+    await contextSlider.press('ArrowRight');
+    await page.waitForFunction(() => document.querySelector('#model-context-input')?.value === '129K');
+    assert((await contextSlider.inputValue()) === '132096', 'slider keyboard step did not synchronize the value');
+    await contextInput.fill('300K');
+    assert((await contextSlider.inputValue()) === '307200', '300K input did not move the slider to 307200');
+    assert((await contextSlider.getAttribute('aria-valuetext')) === '手动 · 300K', 'input-to-slider label mismatch');
+    await contextInput.fill('64K');
+    await dialog.getByRole('alert').filter({ hasText: '手动范围是' }).waitFor({ timeout: 5000 });
+    assert(await dialog.getByRole('button', { name: '保存设置', exact: true }).isDisabled(), 'save must be disabled for a value below 128K');
+    await contextInput.fill('128K');
+    await dialog.getByRole('alert').waitFor({ state: 'hidden', timeout: 5000 });
+    assert((await contextSlider.inputValue()) === '131072', 'corrected 128K input did not align the slider');
+    const multimodalCheckbox = dialog.getByRole('checkbox', { name: '支持图片输入' });
     assert(!(await multimodalCheckbox.isChecked()), 'text-only model should start without image input');
     await multimodalCheckbox.check();
-    await fastModel.getByRole('button', { name: '保存设置', exact: true }).click();
+    console.log('UI_MODEL_EDITOR_MODAL_SLIDER_INPUT_SYNC_OK');
+    await saveEditor(page, dialog);
     await page.waitForFunction((id) => {
-      const section = document.querySelector(`section[data-provider-id="${id}"]`);
-      const model = section && section.querySelector('[data-model-id="ui-fast"]');
-      const input = model && model.querySelector('input[type="range"]');
-      return model && input && input.value === '131072' && model.innerText.includes('上下文来源：手动')
-        && model.innerText.includes('多模态：手动') && input.getAttribute('aria-valuetext') === '手动 · 128K';
+      const row = document.querySelector(`section[data-provider-id="${id}"] [data-model-id="ui-fast"]`);
+      return row && row.innerText.includes('输入 手动 128K') && row.innerText.includes('图片输入 手动开启');
     }, providerId, { timeout: 15000 });
-    console.log('UI_MODEL_CONTEXT_SLIDER_PRESETS_OK');
+    assert(await fastRow.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).isChecked(), 'saving model settings must preserve Join chat');
+    console.log('UI_MODEL_EDITOR_SAVE_OK');
 
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForTimeout(1500);
     await waitForModelCard(page, providerId);
     const reloadedCard = page.locator(`section[data-provider-id="${providerId}"]`);
     const reloadedFast = reloadedCard.locator('[data-model-id="ui-fast"]');
+    assert((await reloadedFast.innerText()).includes('输入 手动 128K'), 'manual 128K did not persist');
+    assert((await reloadedFast.innerText()).includes('图片输入 手动开启'), 'manual multimodal flag did not persist');
     assert(await reloadedFast.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).isChecked(), 'chat selection did not persist');
-    assert((await reloadedFast.locator('input[type="range"]').inputValue()) === '131072', 'manual context slider did not persist');
-    assert((await reloadedFast.locator('input[type="range"]').getAttribute('aria-valuetext')) === '手动 · 128K', 'manual context label did not persist');
-    assert(await reloadedFast.getByRole('checkbox', { name: '模型 ui-fast 支持图片输入' }).isChecked(), 'manual multimodal flag did not persist');
-    console.log('UI_MODEL_PREFERENCE_PERSIST_OK');
+    dialog = await openEditor(page, providerId, 'ui-fast');
+    assert((await dialog.locator('#model-context-input').inputValue()) === '128K', 'saved 128K did not reopen in the editor');
+    assert((await dialog.locator('#model-context-slider').inputValue()) === '131072', 'saved slider position did not reopen at 128K');
+    assert(await dialog.getByRole('checkbox', { name: '支持图片输入' }).isChecked(), 'saved multimodal checkbox did not reopen');
+    await dialog.locator('#model-context-input').fill('300K');
+    await dialog.locator('#model-context-slider').focus();
+    await dialog.locator('#model-context-slider').press('End');
+    assert((await dialog.locator('#model-context-input').inputValue()) === '2M', 'End key should move the slider to 2M');
+    await dialog.locator('#model-context-input').fill('300K');
+    await saveEditor(page, dialog);
+    await page.waitForFunction((id) => {
+      const row = document.querySelector(`section[data-provider-id="${id}"] [data-model-id="ui-fast"]`);
+      return row && row.innerText.includes('输入 手动 300K');
+    }, providerId, { timeout: 15000 });
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForTimeout(1500);
+    await waitForModelCard(page, providerId);
+    assert((await page.locator(`section[data-provider-id="${providerId}"] [data-model-id="ui-fast"]`).innerText()).includes('输入 手动 300K'), 'custom 300K input did not persist');
+    console.log('UI_MODEL_INPUT_CUSTOM_PERSIST_OK');
+
+    dialog = await openEditor(page, providerId, 'ui-fast');
+    assert((await dialog.locator('#model-context-input').inputValue()) === '300K', 'custom 300K did not reopen in the editor');
+    assert((await dialog.locator('#model-context-slider').inputValue()) === '307200', 'custom 300K slider position is inconsistent');
     if (screenshotPath) {
       fs.mkdirSync(path.dirname(path.resolve(screenshotPath)), { recursive: true });
       await page.screenshot({ path: screenshotPath, fullPage: true });
     }
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 });
 
-    await reloadedFast.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).uncheck();
+    await page.locator(`section[data-provider-id="${providerId}"] [data-model-id="ui-fast"]`).getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).uncheck();
     await page.waitForFunction(() => {
       const input = document.querySelector('input[aria-label="将模型 ui-fast 加入聊天"]');
       return input && !input.checked;
     }, null, { timeout: 15000 });
-    await reloadedCard.getByRole('button', { name: '拉取模型清单', exact: true }).click();
+    await page.locator(`section[data-provider-id="${providerId}"]`).getByRole('button', { name: '拉取模型清单', exact: true }).click();
     await page.locator('div[role="status"]').filter({ hasText: '均未自动加入聊天' }).waitFor({ timeout: 15000 });
     const afterPull = page.locator(`section[data-provider-id="${providerId}"] [data-model-id="ui-fast"]`);
     assert(!(await afterPull.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).isChecked()), 'pulling models must not re-add an unselected model');
-    assert((await afterPull.locator('input[type="range"]').getAttribute('aria-valuetext')) === '手动 · 128K', 'pulling models must preserve context preferences');
+    assert((await afterPull.innerText()).includes('输入 手动 300K'), 'pulling models must preserve the manual 300K context');
     await afterPull.getByRole('checkbox', { name: '将模型 ui-fast 加入聊天' }).check();
-    await page.waitForFunction(() => {
-      const input = document.querySelector('input[aria-label="将模型 ui-fast 加入聊天"]');
-      return input && input.checked;
-    }, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('input[aria-label="将模型 ui-fast 加入聊天"]')?.checked, null, { timeout: 15000 });
     console.log('UI_MODEL_REFRESH_DOES_NOT_AUTO_ADD_OK');
 
     const currentCard = page.locator(`section[data-provider-id="${providerId}"]`);
@@ -195,10 +246,10 @@ async function waitForModelCard(page, id) {
     await page.locator('button[type="submit"]').filter({ hasText: '保存并拉取模型' }).click();
     await page.waitForFunction(({ apiKey, providerId }) => {
       const section = document.querySelector(`section[data-provider-id="${providerId}"]`);
-      const model = section && section.querySelector('[data-model-id="ui-fast"]');
-      return section && section.innerText.includes(apiKey) && model
-        && model.querySelector('input[aria-label="将模型 ui-fast 加入聊天"]')?.checked
-        && model.querySelector('input[type="range"]')?.value === '131072';
+      const row = section && section.querySelector('[data-model-id="ui-fast"]');
+      return section && section.innerText.includes(apiKey) && row
+        && row.querySelector('input[aria-label="将模型 ui-fast 加入聊天"]')?.checked
+        && row.innerText.includes('输入 手动 300K');
     }, { apiKey: updatedApiKey, providerId }, { timeout: 20000 });
     const updatedCardText = await page.locator(`section[data-provider-id="${providerId}"]`).innerText();
     assert(updatedCardText.includes('ui-vision'), 'edited source did not refresh its model list');
