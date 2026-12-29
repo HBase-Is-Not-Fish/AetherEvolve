@@ -112,7 +112,7 @@ public class ModelService {
                 "Third-party SK sources use type=openai-compatible; vendor-specific protocols can register a ModelProvider via plugin API.",
                 "0.0.5.x persists per-call usage to the core SQLite token ledger; analytics are available at /api/v1/observability/tokens.",
                 "0.0.5.2 adds the Vben Chat Lite preview for multi-turn operator chat; model sources and model metadata can be managed at /#/models.",
-                "0.0.6.0 defaults to explicit model lock: omit routing (or routing=locked) and the selected model is used for the whole call; set routing=auto to use the built-in complexity router (simple -> cheapest costStars, complex -> strongest performanceStars; Basalt starter ratings give Qwen4-35B-A3B / Qwen3.8-Flash-Next) or an active ModelRouter plugin replacing it; plugin failures fall back to the built-in decision. ReAct/tools/DAG orchestration and context compression are not part of this version."));
+                "0.0.7.0 adds the minimal ReAct runner at /api/v1/react (explicit locked model, tool loop, rounds/tool/time budgets, pause/resume/cancel, final read-only review). Model routing remains explicit: omit routing (or routing=locked) to lock a model; set routing=auto for the built-in complexity router or an active ModelRouter plugin; plugin failures fall back to the built-in decision. The Chat Lite page still does not expose tools/ReAct, and dynamic DAG planning/context compression are not part of this version."));
         return result;
     }
 

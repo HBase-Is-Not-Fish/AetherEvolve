@@ -34,13 +34,13 @@ aether-evolve-X.Y.Z.A/
   "minUpdaterVersion": "0.0.3.0",
   "source": { "tag": "v0.0.5.2", "commit": "<40位git commit>" },
   "entry": {
-    "jar": "lib/aether-0.0.6.0.jar",
+    "jar": "lib/aether-0.0.7.0.jar",
     "sha256": "<jar的64位小写sha256>",
     "size": 12345678
   },
   "artifacts": [
-    { "path": "lib/aether-0.0.6.0.jar", "role": "executable-jar", "sha256": "<同上>", "size": 12345678 },
-    { "path": "sdk/aether-0.0.6.0-plugin-api-0.1.jar", "role": "sdk", "sha256": "<sha>", "size": 14867 }
+    { "path": "lib/aether-0.0.7.0.jar", "role": "executable-jar", "sha256": "<同上>", "size": 12345678 },
+    { "path": "sdk/aether-0.0.7.0-plugin-api-0.1.jar", "role": "sdk", "sha256": "<sha>", "size": 14867 }
   ],
   "plugins": []
 }

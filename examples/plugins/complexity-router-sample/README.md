@@ -54,7 +54,7 @@ sh scripts/build.sh
 sh examples/plugins/complexity-router-sample/build.sh
 ```
 
-Windows 构建脚本默认使用 `target\aether-0.0.6.0-plugin-api-0.1.jar`，可用 `-ApiJar` 指定其他 SDK 路径。产物位于：
+Windows 构建脚本默认使用 `target\aether-0.0.7.0-plugin-api-0.1.jar`，可用 `-ApiJar` 指定其他 SDK 路径。产物位于：
 
 ```text
 examples/plugins/complexity-router-sample/build/taiyan.official.complexity-router/1.0.0/

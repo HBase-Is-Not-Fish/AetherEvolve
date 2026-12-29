@@ -49,19 +49,19 @@ finally {
     Pop-Location
 }
 
-$jar = Join-Path $repoRoot 'target\aether-0.0.6.0.jar'
+$jar = Join-Path $repoRoot 'target\aether-0.0.7.0.jar'
 if (-not (Test-Path -LiteralPath $jar)) {
     throw "Build finished but jar was not produced: $jar"
 }
 $hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "Built: $jar" -ForegroundColor Green
 Write-Host "SHA256: $hash"
-$apiJar = Join-Path $repoRoot 'target\aether-0.0.6.0-plugin-api-0.1.jar'
+$apiJar = Join-Path $repoRoot 'target\aether-0.0.7.0-plugin-api-0.1.jar'
 if (-not (Test-Path -LiteralPath $apiJar)) {
     throw "Build finished but plugin API jar was not produced: $apiJar"
 }
 Write-Host "Plugin API: $apiJar SHA256: $((Get-FileHash -LiteralPath $apiJar -Algorithm SHA256).Hash.ToLowerInvariant())"
-$supervisorJar = Join-Path $repoRoot 'target\aether-0.0.6.0-supervisor.jar'
+$supervisorJar = Join-Path $repoRoot 'target\aether-0.0.7.0-supervisor.jar'
 if (-not (Test-Path -LiteralPath $supervisorJar)) {
     throw "Build finished but update supervisor jar was not produced: $supervisorJar"
 }

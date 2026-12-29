@@ -1,6 +1,6 @@
 # 模型路由与自定义 ModelRouter 插件指南（0.0.6.0）
 
-> 适用核心：`0.0.6.0` ｜ 插件 API：`0.1` ｜ 插件 SDK：`target/aether-0.0.6.0-plugin-api-0.1.jar` ｜ 许可：Apache License 2.0
+> 适用核心：`0.0.6.0` ｜ 插件 API：`0.1` ｜ 插件 SDK：`target/aether-0.0.7.0-plugin-api-0.1.jar` ｜ 许可：Apache License 2.0
 > 本指南把三件事放在一起讲：**官方内置的默认路由机制**、**如何写自己的 `ModelRouter` 插件**、**如何安装与重新挂载/替换插件**。接口总表与生命周期细节见 [JAVA_PLUGIN_GUIDE.md](JAVA_PLUGIN_GUIDE.md)，公开契约见 [PLUGIN_STANDARD.md](PLUGIN_STANDARD.md)。
 > 官方参考实现：[`examples/plugins/complexity-router-sample`](../../examples/plugins/complexity-router-sample/README.md)（插件 ID `taiyan.official.complexity-router`，版本 `1.0.0`）。
 
@@ -147,7 +147,7 @@ Invoke-RestMethod "$base/api/v1/routing" -Method Put -Headers $auth -ContentType
 
 ### 3.2 SDK 契约
 
-编译插件只需要纯 JDK 的 SDK：`aether-0.0.6.0-plugin-api-0.1.jar`。所有 API 类型在 `com.zhiyong.HuJing.AetherEvolve.plugin.api`。
+编译插件只需要纯 JDK 的 SDK：`aether-0.0.7.0-plugin-api-0.1.jar`。所有 API 类型在 `com.zhiyong.HuJing.AetherEvolve.plugin.api`。
 
 | 类型 | 关键成员与含义 |
 |---|---|
@@ -316,12 +316,12 @@ public class PreferSourceRouterPlugin implements TaiyanPlugin {
 
 ### 3.4 编译与打包
 
-SDK 来自核心构建：先按[快速开始](../getting-started.md)构建核心（`scripts/build.ps1` 或 `scripts/build.sh`），得到 `target/aether-0.0.6.0-plugin-api-0.1.jar`。插件编译要求 **JDK 25 或更新**（`--release 25`），运行时不需要 Node/Maven。
+SDK 来自核心构建：先按[快速开始](../getting-started.md)构建核心（`scripts/build.ps1` 或 `scripts/build.sh`），得到 `target/aether-0.0.7.0-plugin-api-0.1.jar`。插件编译要求 **JDK 25 或更新**（`--release 25`），运行时不需要 Node/Maven。
 
 Windows PowerShell（在当前插件工程根目录执行）：
 
 ```powershell
-$sdk = '<仓库路径>\target\aether-0.0.6.0-plugin-api-0.1.jar'
+$sdk = '<仓库路径>\target\aether-0.0.7.0-plugin-api-0.1.jar'
 $pkg = 'build\org.example.prefer-source-router\1.0.0'
 New-Item -ItemType Directory -Force -Path 'build\classes', "$pkg\lib" | Out-Null
 javac --release 25 -encoding UTF-8 -classpath $sdk -d build\classes src\main\java\org\example\router\PreferSourceRouterPlugin.java
@@ -332,7 +332,7 @@ Copy-Item taiyan-plugin.json "$pkg\"
 Linux / macOS：
 
 ```sh
-sdk=/path/to/repo/target/aether-0.0.6.0-plugin-api-0.1.jar
+sdk=/path/to/repo/target/aether-0.0.7.0-plugin-api-0.1.jar
 pkg=build/org.example.prefer-source-router/1.0.0
 mkdir -p build/classes "$pkg/lib"
 javac --release 25 -encoding UTF-8 -classpath "$sdk" -d build/classes src/main/java/org/example/router/PreferSourceRouterPlugin.java

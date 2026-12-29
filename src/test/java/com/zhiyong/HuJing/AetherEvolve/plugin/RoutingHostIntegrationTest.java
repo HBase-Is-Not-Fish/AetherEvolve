@@ -38,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 0.0.6.0 ModelRouter integration tests:
+ * 0.0.6.0 ModelRouter integration tests (kept as cumulative regression in 0.0.7.0):
  * explicit model lock (routing bypassed), Auto mode built-in complexity routing by 1..10 model stars within a single
  * source, user-editable star preferences, shape signals/config hot updates, plugin replacement and single-active slot,
  * plugin failure/timeout/invalid-target fallback to the built-in decision, streaming, and recording across call
