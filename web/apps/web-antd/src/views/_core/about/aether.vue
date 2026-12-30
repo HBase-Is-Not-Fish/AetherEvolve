@@ -48,7 +48,7 @@ const buildPlugins = [
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">当前核心版本</dt>
-              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.7.0</code>（最小 ReAct 闭环：锁定模型、工具循环、步数/超时/暂停恢复/取消与终态只读复核；累计模型成本性能星与 Auto 路由、Chat Lite；早期开发验证中）</dd>
+              <dd class="mt-1 text-sm/6 text-foreground sm:mt-2"><code>0.0.8.0</code>（执行可观测性：一屏查看 ReAct 运行、DAG 任务、工具调用、上下文与 O0 事件，支持暂停恢复取消；累计最小 ReAct、模型成本性能星与 Auto 路由、Chat Lite；早期开发验证中）</dd>
         </div>
         <div class="border-t border-border py-4">
           <dt class="text-sm/6 font-medium text-foreground">作者</dt>

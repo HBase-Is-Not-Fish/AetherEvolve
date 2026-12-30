@@ -30,6 +30,12 @@ public class DagController {
     public record RevisePlanRequest(String reason, List<DagNodeSpec> add, List<String> remove, List<DagNodeSpec> replace) {
     }
 
+    public record CancelTaskRequest(String reason) {
+    }
+
+    public record RetryRequest(Boolean confirmUnsafe, String reason) {
+    }
+
     @PostMapping
     public Map<String, Object> create(@RequestBody CreateTaskRequest request) {
         if (request == null) {
@@ -54,6 +60,28 @@ public class DagController {
     @PostMapping("/{taskId}/start")
     public Map<String, Object> start(@PathVariable String taskId) {
         return tasks.startTask(taskId);
+    }
+
+    @PostMapping("/{taskId}/cancel")
+    public Map<String, Object> cancel(@PathVariable String taskId, @RequestBody(required = false) CancelTaskRequest request) {
+        return tasks.cancelTask(taskId, request == null ? null : request.reason());
+    }
+
+    @PostMapping("/{taskId}/retry")
+    public Map<String, Object> retry(@PathVariable String taskId, @RequestBody(required = false) RetryRequest request) {
+        return tasks.retryTask(taskId, request == null ? null : request.confirmUnsafe(), request == null ? null : request.reason());
+    }
+
+    @PostMapping("/{taskId}/nodes/{nodeId}/retry")
+    public Map<String, Object> retryNode(@PathVariable String taskId, @PathVariable String nodeId,
+                                         @RequestBody(required = false) RetryRequest request) {
+        return tasks.retryNode(taskId, nodeId, request == null ? null : request.confirmUnsafe(), request == null ? null : request.reason());
+    }
+
+    @GetMapping("/{taskId}/checkpoints")
+    public Map<String, Object> checkpoints(@PathVariable String taskId,
+                                           @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int limit) {
+        return tasks.checkpoints(taskId, limit);
     }
 
     @PostMapping("/{taskId}/plan/revise")

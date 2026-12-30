@@ -91,6 +91,45 @@ class ExecutionObservabilityIntegrationTest {
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    @Test
+    void eventsCanBeReadNewestFirstAndInvalidOrderIsRejected() throws Exception {
+        String type = "test.o0.order.desc";
+        for (int i = 0; i < 3; i++) {
+            ExecutionEventDraft draft = new ExecutionEventDraft(
+                    "aevt:test-order:" + i + ":x", type, System.currentTimeMillis(), "test", "AetherEvolve",
+                    null, "task-o0-order", null, null, null, null, null, null, null, null, "ok",
+                    Map.of("index", i), null);
+            ExecutionEventPublisher.Published published = executionEvents.publish(draft);
+            assertTrue(published.inserted(), "fixture event " + i + " should be inserted");
+        }
+
+        JsonNode ascending = get("/api/v1/execution/events?type=" + type + "&limit=10");
+        assertEquals("asc", ascending.path("order").asText());
+        assertEquals(3, ascending.path("events").size(), ascending.toString());
+        long firstSeq = ascending.path("events").get(0).path("localSeq").asLong();
+        long lastSeq = ascending.path("events").get(2).path("localSeq").asLong();
+        assertTrue(firstSeq < lastSeq, ascending.toString());
+
+        JsonNode newest = get("/api/v1/execution/events?type=" + type + "&limit=2&order=desc");
+        assertEquals("desc", newest.path("order").asText());
+        assertEquals(2, newest.path("events").size(), newest.toString());
+        assertEquals(lastSeq, newest.path("events").get(0).path("localSeq").asLong(), newest.toString());
+        assertTrue(newest.path("events").get(0).path("localSeq").asLong()
+                > newest.path("events").get(1).path("localSeq").asLong(), newest.toString());
+        assertTrue(newest.path("hasMore").asBoolean(), newest.toString());
+        long olderCursor = newest.path("events").get(1).path("localSeq").asLong();
+
+        JsonNode older = get("/api/v1/execution/events?type=" + type + "&limit=2&order=desc&cursor=" + olderCursor);
+        assertEquals(1, older.path("events").size(), older.toString());
+        assertEquals(firstSeq, older.path("events").get(0).path("localSeq").asLong(), older.toString());
+        assertFalse(older.path("hasMore").asBoolean(), older.toString());
+
+        HttpResponse<String> invalid = send("GET", "/api/v1/execution/events?order=sideways", null, Map.of());
+        assertEquals(400, invalid.statusCode(), invalid.body());
+        assertEquals("EXECUTION_ORDER_INVALID",
+                MAPPER.readTree(invalid.body()).path("error").path("code").asText(), invalid.body());
+    }
+
     private JsonNode get(String path) throws Exception {
         HttpResponse<String> response = send("GET", path, null, Map.of());
         assertEquals(200, response.statusCode(), response.body());

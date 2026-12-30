@@ -7,7 +7,7 @@
 
 ## 现在就能看到什么
 
-截至 2026-12-30，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，`0.0.5.0` 引入极简 Token 记录与计价策略，`0.0.5.1` 引入统一执行观测地基（O0），`0.0.5.2` 引入 Chat Lite 多轮聊天与模型源配置预览，`0.0.6.0` 引入模型成本/性能星与 Auto 复杂度路由样板，源码继续推进到 **`0.0.7.0`：最小 ReAct 闭环（API 级）**。项目仍在早期，不是稳定发行版。
+截至 2026-12-30，`0.0.0.0` 是最初的 GitHub Pre-release；`0.0.1.0` 引入微内核插件宿主，`0.0.2.0` 引入任务DAG内核，`0.0.3.0` 引入版本化安全自更新与节点可观测，`0.0.4.0` 引入模型接入基座，`0.0.5.0` 引入极简 Token 记录与计价策略，`0.0.5.1` 引入统一执行观测地基（O0），`0.0.5.2` 引入 Chat Lite 多轮聊天与模型源配置预览，`0.0.6.0` 引入模型成本/性能星与 Auto 复杂度路由样板，`0.0.7.0` 引入最小 ReAct 闭环（API 级），源码继续推进到 **`0.0.8.0`：执行可观测性**。项目仍在早期，不是稳定发行版。
 
 现在已有：
 
@@ -18,7 +18,7 @@
 - 同一份后端构建产物已在 Windows 与 Ubuntu 节点上通过 HTTP 和真实浏览器验证；文件、命令与路径接口使用当前操作系统的本地能力。
 - **Java 插件宿主（`0.0.1.0` 引入）**：纯 JDK `aether-plugin-api`，`ToolProvider` 共存追加，插件自带依赖与类加载隔离；运行中可安装/启用、热升级/降级、停用、卸载而不重启 JVM。示例和完整接口见[插件文档](docs/plugins/README.md)。
 - 工具调用统一返回状态/错误/日志引用并持久留痕；核心内置 `system-info`、`file-read`、`file-write`、`command` 四个保底工具。
-- **任务 DAG 内核（`0.0.2.0` 引入）**：节点/依赖/状态、本地并行分支与汇合、SQLite 检查点与重启续跑、运行中增删/替换尚未执行的节点；已确认完成的节点不重复有副作用的执行。
+- **任务 DAG 内核（`0.0.2.0` 引入，`0.0.8.0` 补齐单机产品级能力）**：节点/依赖/状态、本地并行分支与汇合、SQLite 持久化与重启续跑、运行中增删/替换尚未执行的节点；已确认完成的节点不重复有副作用的执行。0.0.8.0 增加协作式任务取消、自动重试与指数退避、failed/unknown 人工处置（副作用二次确认）、检查点校验/缺失修复参与恢复、重试/attempt/耗时/并发指标与旧数据迁移；仍是单机进程内控制依赖 DAG，不是跨机 Worker/数据流/Shuffle 引擎。
 - **版本化自更新（`0.0.3.0`）**：Vben“系统→更新中心”可从 http(s) URL 或本地上传 `.zip`；校验整体/SDK/jar摘要，独立JVM预验 health+version，通过后原子切换版本指针并重启；supervisor启动失败自动回退上一版。还支持“检测最新版”和已编译GitHub Release下拉选择/跳转Release页面；仅源码的轻量Release不会被误当作可安装包。兼容旧 `0.0.0.0` zip布局；插件库包规范已预埋（本版未启用安装）。详见[发布包与自更新规范](docs/releases/RELEASE_STANDARD.md)。
 - **节点可观测（`0.0.3.0`）**：Vben“概览→分析页”真实显示CPU/内存/磁盘占用、磁盘I/O、网络I/O；默认轻量5秒，可切Pro1秒。菜单将“关于-Vben”归入“项目→Vben”，“项目→太衍”准备承载未来插件库/Agent库/skill库/套件/友情链接，Ant Design Vue演示已隐藏。
 - **模型接入基座（`0.0.4.0`）**：新增可插拔的 `ModelProvider` 槽位，并内置完整的 OpenAI 兼容连接器——非流式与 SSE 流式 chat、tool schema/tool call 分片聚合、usage、图片 content parts、options 透传、超时/取消与错误归一化。内置 Basalt Local 示例源（Ubuntu 审核使用局域网地址，附 loopback 回退；占位 key 为 `basalt-local`），已真实验证 `Qwen3.8-Flash-Next`、`Qwen4-35B-A3B` 的文本、流式、工具调用与视觉输入。模型调用经 `/api/v1/models/chat`，输入/输出写入 INFO 日志并保存逐次调用记录；图片 data URL 在日志与记录中替换为摘要。本版为方便调试，API key 按发起人决定明文保存/返回，不做加密；后续云厂商 SK 源由插件实现。
@@ -26,11 +26,12 @@
 - **统一执行观测地基（O0，`0.0.5.1`）**：新增版本化 `schemaVersion=1` 事件信封与 `execution_events` 追加式 SQLite 表（schema 版本 3）；DAG Attempt、工具调用和模型调用在开始/终态写入 start/terminal 元数据事件，通过 task/session/planRevision/node/attempt/callId/toolCallId 与 causation/correlation 关联。只读 API `GET /api/v1/execution/events` 支持按 task/session 等过滤与游标分页；`/timeline` 从事件重建操作视图，started 无终态显示 `unknown/terminal_missing`，缺失 ID 显示 `unlinked`；`/health` 暴露契约、缺口与事件写入失败计数。事件不复制提示词正文、工具参数/输出或 SK；不改 Token 账本、计价、DAG 状态与现有分析页。历史 0.0.5.0 之前的逐次记录暂不回填，完整运营台与上下文/Worker 投影仍属 O1–O5。
 - **Chat Lite 体验预览（`0.0.5.2`）**：Vben 新增“聊天”和“模型”页面。聊天页支持多轮文字/图片对话、SSE 流式输出、停止生成、新建/切换/删除会话、**服务器 SQLite 历史**（按 `user_id` 隔离，开源版当前单用户）、Token 用量/耗时显示和输入区右下角模型选择；用户消息头像在右、AI 响应头像在左。输入框支持 **Ctrl+V 粘贴或拖拽多张图片**（单条最多 6 张），预览/移除后以 OpenAI 多模态 `content` parts 发送；回复正文用无 `v-html` 的安全 Markdown → Vue VNode 渲染。模型页可添加/编辑/删除 OpenAI 兼容模型源，按当前策略明文显示/保存 SK；内置 `basalt-local` 作为样板**可编辑但不可删除**。拉取模型清单后新模型默认不加入聊天，由用户逐项勾选；模型列表用紧凑行展示摘要，详细配置在“编辑模型”弹窗中完成：输入框支持 `256K`/`1M` 简写或精确 token 数（留空=Auto），滑块手动范围 `128K`–`2M` 并与输入框双向同步，另有 `128K`/`256K`/`512K`/`1M`/`Auto` 预设；**不设置输出长度**，输入上限用于发前裁剪较早历史。聊天仍走 `/api/v1/models/chat`、Token 账本与 O0 模型事件，并携带 `X-Aether-Session-Id` 归因；模型目录、选择/能力偏好持久化到 `<workRoot>/.aether/models/`，聊天历史与图片存到 `<workRoot>/.aether/chat/chat.sqlite`。本预览不包含工具调用/ReAct/DAG/长期记忆/摘要式上下文压缩/MCP 或商业版多用户 RBAC，详见[聊天与模型源](docs/chat-and-models.md)。
 - **Auto 复杂度路由样板与模型成本/性能星（`0.0.6.0`）**：模型“编辑模型”弹窗新增 **成本** 与 **性能** 两个 1–10 星滑块（全部模型默认 5/5，用户自行登记最便宜/最强，星级保存进模型偏好并可用于 API）。聊天页下拉框新增 **Auto · 按复杂度自动路由**，手选具体模型则**锁定该模型**并绕过路由（`routing=locked`，默认行为）。Auto 使用内置确定性复杂度样板：有工具/图片、文本超阈值、消息数超阈值或命中复杂意图关键词 → 复杂；否则简单。简单取**成本星最低**的候选，复杂取**性能星最高**的候选；并列依次偏好性能/成本、默认目标与候选顺序，**全 5/5 或并列时保持默认目标、不随机改投**；同一 `basalt-local` 源内多个模型也按此选择。阈值/关键词可通过 `GET/PUT /api/v1/routing` 热更新。新增单 active 排他的 `ModelRouter` 插件槽（官方参考样例 `taiyan.official.complexity-router`，可停用/替换；插件异常/超时/非法目标回退内置复杂度决策），Token 账本/计价/O0 事件与聊天实际模型显示均按最终目标记录；路由不是唯一机制，锁模型、用内置 Auto 或换自定义插件都由用户决定。详见[聊天与模型源](docs/chat-and-models.md)、[模型路由与自定义 ModelRouter 插件指南](docs/plugins/MODEL_ROUTING_GUIDE.md)与[插件文档](docs/plugins/README.md)。
-- **最小 ReAct 闭环（`0.0.7.0`，API 级）**：新增 `POST /api/v1/react/runs` 与运行查询/暂停/恢复/取消 API。一次运行固定并锁定 provider/model（默认 `basalt-local / Qwen3.8-Flash-Next`，不自动切模型），模型可调用允许的工具，宿主真实执行并把观察回写再决策；默认只暴露只读工具，有副作用工具必须显式列入 `allowedTools`。内置 `maxRounds`/`maxToolCalls`/`timeoutMs` 与复核轮次/工具预算；暂停在安全点生效且不计活动时间，恢复不重跑已完成模型轮/不重放已完成工具，取消中断当前调用，进程重启后 running 工具记 `unknown` 不重试。草稿最终回答由同一锁定模型用只读工具复核（唯一 JSON `pass`/`revise`；无效或未按要求重新复核超过预算则失败，未复核草稿不标完成）。每轮模型调用/工具调用/Token 账本/O0 事件都按实际目标和 `feature=react`/`taskId=runId` 归因。本版没有 ReAct 专用页面，Chat Lite 页面未接入工具。详见[最小 ReAct 闭环](docs/react.md)。
+- **执行可观测性（`0.0.8.0`）**：新增“执行观测”页（`/#/observability`），一屏查看 ReAct 运行、DAG 任务、工具调用、真实持久化上下文与逐轮实际 usage、O0 事件和数据健康水位。ReAct 详情展示预算、Act/Review 时间线、只读终态复核、最终回答与复核理由，并支持暂停/恢复/取消；上下文浏览器按角色展示持久化消息，明确标注“逐消息 token 未采集、字符数不等于 token、消息不是逐轮完整 prompt 快照”；DAG 详情展示真实节点框与有向箭头 Graph（1:1/1:N/N:1/N:N、多 Stage、多子图、跨层边虚拟中转、缩放/拖拽/适应、选中高亮）、检查点、重试与取消控制；工具调用新增只读摘要列表与精确筛选，O0 事件支持最新优先与 payload 展开。详见[执行观测](docs/observability.md)。
+- **最小 ReAct 闭环（`0.0.7.0`，API 级）**：新增 `POST /api/v1/react/runs` 与运行查询/暂停/恢复/取消 API。一次运行固定并锁定 provider/model（默认 `basalt-local / Qwen3.8-Flash-Next`，不自动切模型），模型可调用允许的工具，宿主真实执行并把观察回写再决策；默认只暴露只读工具，有副作用工具必须显式列入 `allowedTools`。内置 `maxRounds`/`maxToolCalls`/`timeoutMs` 与复核轮次/工具预算；暂停在安全点生效且不计活动时间，恢复不重跑已完成模型轮/不重放已完成工具，取消中断当前调用，进程重启后 running 工具记 `unknown` 不重试。草稿最终回答由同一锁定模型用只读工具复核（唯一 JSON `pass`/`revise`；无效或未按要求重新复核超过预算则失败，未复核草稿不标完成）。每轮模型调用/工具调用/Token 账本/O0 事件都按实际目标和 `feature=react`/`taskId=runId` 归因。0.0.7.0 只有 API；0.0.8.0 起可在“执行观测”页查看/控制 ReAct 运行（见[执行观测](docs/observability.md)）。Chat Lite 页面未接入工具。详见[最小 ReAct 闭环](docs/react.md)。
 
 还没做到：
 
-- 没有发布稳定版本；`0.0.7.0` 仍在开发验证中。已有模型接入、持久 Token 账本、估算成本与分析图表、统一执行观测地基（O0）、带服务器历史/多图/安全 Markdown 的 Chat Lite、按成本/性能星与复杂度选择的内置 Auto 路由样板与 `ModelRouter` 插件槽，以及 API 级最小 ReAct 闭环（锁定模型、工具循环、预算、暂停恢复/取消与只读终态复核；默认只读工具，暂无专用 UI、Chat Lite 未接入工具）；Auto 仍只是确定性启发式样板，尚无学习型/健康度/跨请求熔断加权等复杂多源策略，也尚无动态 DAG 规划、完整上下文/Worker 运营台、完整运营者聊天工作台、摘要式上下文压缩、多用户 RBAC 或长期记忆。
+- 没有发布稳定版本；`0.0.8.0` 仍在开发验证中。已有模型接入、持久 Token 账本、估算成本与分析图表、统一执行观测地基（O0）、带服务器历史/多图/安全 Markdown 的 Chat Lite、按成本/性能星与复杂度选择的内置 Auto 路由样板与 `ModelRouter` 插件槽，最小 ReAct 闭环与执行观测页（锁定模型工具循环、预算、暂停恢复/取消、只读终态复核；ReAct/DAG/工具/真实上下文/O0 一屏可观测；Chat Lite 仍未接入工具）；Auto 仍只是确定性启发式样板，尚无学习型/健康度/跨请求熔断加权等复杂多源策略，也尚无动态 DAG 规划、Prompt Manifest/Worker 运营台、完整运营者聊天工作台、摘要式上下文压缩、多用户 RBAC 或长期记忆。
 - 还没有递归式自我改进、自主改码、影子接班或自动增殖的完整闭环。
 - 插件宿主目前支持受信任的 Java 进程内 `ToolProvider`、`ModelProvider`、`PricingPolicy` 与 `ModelRouter`；`ModelRouter` 的参考样例只能按宿主提供的复杂度提示与星级确定性选择，不接收提示词正文、不维护熔断状态。UI 插件等其他槽位、跨语言进程外插件、MCP、集群发现与跨机任务图是后续能力，当前不能当作已经可用。
 
@@ -43,7 +44,7 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build:antd
 mvn -B test
 mvn -B -DskipTests package
-java -jar target/aether-0.0.7.0.jar --server.address=127.0.0.1 --server.port=8080
+java -jar target/aether-0.0.8.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 完整的构建、运行、API、测试命令、默认样板账号与当前安全限制见[快速开始](docs/getting-started.md)。也可以直接运行公开脚本 `scripts\build.ps1`（Windows）或 `scripts/build.sh`（Linux）。

@@ -1402,6 +1402,11 @@ public class ReActService {
         int bounded = Math.max(1, Math.min(limit, 200));
         List<Map<String, Object>> runs = store.listAll();
         List<Map<String, Object>> summaries = new ArrayList<>();
+        Map<String, Object> counts = new LinkedHashMap<>();
+        for (Map<String, Object> run : runs) {
+            String status = text(run.get("status"));
+            counts.put(status, numberInt(counts.get(status), 0) + 1);
+        }
         for (Map<String, Object> run : runs) {
             if (summaries.size() >= bounded) {
                 break;
@@ -1428,10 +1433,15 @@ public class ReActService {
                 summary.put("reviewVerdict", review.get("verdict"));
             }
             summary.put("resumable", RESUMABLE.contains(text(run.get("status"))));
+            summary.put("usage", aggregateUsageOfRun(run));
             summaries.add(summary);
         }
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("ok", true);
+        response.put("total", runs.size());
+        response.put("returned", summaries.size());
+        response.put("limit", bounded);
+        response.put("counts", counts);
         response.put("runs", summaries);
         return response;
     }
@@ -1625,6 +1635,63 @@ public class ReActService {
 
     private static int numberInt(Object value, int defaultValue) {
         return value instanceof Number number ? number.intValue() : defaultValue;
+    }
+
+    /**
+     * Aggregate only usage actually reported by model rounds. A null usage is
+     * counted as unknown instead of being silently treated as zero tokens.
+     */
+    private static Map<String, Object> aggregateUsageOfRun(Map<String, Object> run) {
+        List<Map<String, Object>> rounds = new ArrayList<>();
+        Object actRounds = run.get("rounds");
+        if (actRounds instanceof List<?> list) {
+            for (Object item : list) {
+                Map<String, Object> round = asMap(item);
+                if (round != null) {
+                    rounds.add(round);
+                }
+            }
+        }
+        Map<String, Object> review = asMap(run.get("review"));
+        if (review != null) {
+            Object reviewRounds = review.get("rounds");
+            if (reviewRounds instanceof List<?> list) {
+                for (Object item : list) {
+                    Map<String, Object> round = asMap(item);
+                    if (round != null) {
+                        rounds.add(round);
+                    }
+                }
+            }
+        }
+        int known = 0;
+        long prompt = 0;
+        long completion = 0;
+        long total = 0;
+        long cached = 0;
+        long reasoning = 0;
+        for (Map<String, Object> round : rounds) {
+            Map<String, Object> usage = asMap(round.get("usage"));
+            if (usage == null) {
+                continue;
+            }
+            known++;
+            prompt += numberLong(usage.get("promptTokens"), 0L);
+            completion += numberLong(usage.get("completionTokens"), 0L);
+            total += numberLong(usage.get("totalTokens"), 0L);
+            cached += numberLong(usage.get("cachedPromptTokens"), 0L);
+            reasoning += numberLong(usage.get("reasoningTokens"), 0L);
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("calls", rounds.size());
+        summary.put("knownUsageCalls", known);
+        summary.put("unknownUsageCalls", rounds.size() - known);
+        summary.put("promptTokens", known == 0 ? null : prompt);
+        summary.put("completionTokens", known == 0 ? null : completion);
+        summary.put("totalTokens", known == 0 ? null : total);
+        summary.put("cachedPromptTokens", known == 0 ? null : cached);
+        summary.put("reasoningTokens", known == 0 ? null : reasoning);
+        return summary;
     }
 
     private static long numberLong(Object value, long defaultValue) {

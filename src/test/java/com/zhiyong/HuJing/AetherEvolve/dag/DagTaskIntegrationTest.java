@@ -13,6 +13,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -138,6 +141,21 @@ class DagTaskIntegrationTest {
         return node;
     }
 
+    private static Map<String, Object> toolNode(String id, String toolName, Map<String, Object> arguments, List<String> dependsOn) {
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("id", id);
+        node.put("title", id);
+        node.put("kind", "tool");
+        node.put("toolName", toolName);
+        node.put("arguments", arguments);
+        node.put("dependsOn", dependsOn);
+        return node;
+    }
+
+    private static Map<String, Object> commandNode(String id, String script, List<String> dependsOn) {
+        return toolNode(id, "command", Map.of("script", script, "workdir", "."), dependsOn);
+    }
+
     private static Map<String, Object> delayNode(String id, long durationMs, List<String> dependsOn) {
         Map<String, Object> node = new LinkedHashMap<>();
         node.put("id", id);
@@ -146,6 +164,25 @@ class DagTaskIntegrationTest {
         node.put("durationMs", durationMs);
         node.put("dependsOn", dependsOn);
         return node;
+    }
+
+    private List<String> eventTypes(String taskId) throws Exception {
+        JsonNode events = json(send("GET", "/api/v1/tasks/" + taskId + "/events", null).body());
+        List<String> types = new ArrayList<>();
+        for (JsonNode event : events.path("events")) {
+            types.add(event.path("type").asText());
+        }
+        return types;
+    }
+
+    private static int attemptsFor(JsonNode task, String nodeId) {
+        int count = 0;
+        for (JsonNode attempt : task.path("attempts")) {
+            if (nodeId.equals(attempt.path("nodeId").asText())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Test
@@ -315,5 +352,246 @@ class DagTaskIntegrationTest {
         assertEquals("blocked", done.path("status").asText());
         assertEquals(1, done.path("attempts").size());
         assertEquals("unknown", done.path("attempts").get(0).path("status").asText());
+
+        HttpResponse<String> denied = send("POST", "/api/v1/tasks/" + taskId + "/nodes/side/retry",
+                Map.of("confirmUnsafe", false, "reason", "operator retry"));
+        assertEquals(409, denied.statusCode(), denied.body());
+        assertTrue(denied.body().contains("RETRY_UNSAFE_CONFIRMATION_REQUIRED"));
+        assertEquals("blocked", getTask(taskId).path("status").asText());
+
+        HttpResponse<String> confirmed = send("POST", "/api/v1/tasks/" + taskId + "/nodes/side/retry",
+                Map.of("confirmUnsafe", true, "reason", "operator confirmed duplicate-effect risk"));
+        assertEquals(200, confirmed.statusCode(), confirmed.body());
+        JsonNode retried = awaitTask(taskId, value -> "succeeded".equals(value.path("status").asText())
+                || "failed".equals(value.path("status").asText()), 15000);
+        assertEquals("succeeded", retried.path("status").asText(), retried.toString());
+        assertEquals("succeeded", node(retried, "side").path("status").asText());
+        assertEquals(2, attemptsFor(retried, "side"));
+        assertEquals("unknown", retried.path("attempts").get(0).path("status").asText());
+        assertEquals("succeeded", retried.path("attempts").get(1).path("status").asText());
+        assertTrue(eventTypes(taskId).contains("task.retry_requested"));
+    }
+
+    @Test
+    void cancelRunningTaskInterruptsDelayAndNeverStartsDependents() throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("goal", "cancel running task");
+        request.put("maxParallelism", 2);
+        request.put("autoStart", true);
+        request.put("nodes", List.of(
+                delayNode("slow", 5000, List.of()),
+                writeNode("after", "dag/cancel-after.txt", "must-not-run", List.of("slow"))));
+        HttpResponse<String> created = send("POST", "/api/v1/tasks", request);
+        assertEquals(200, created.statusCode(), created.body());
+        String taskId = json(created.body()).path("taskId").asText();
+        awaitTask(taskId, task -> "running".equals(task.path("status").asText())
+                && "running".equals(node(task, "slow").path("status").asText()), 5000);
+
+        HttpResponse<String> cancel = send("POST", "/api/v1/tasks/" + taskId + "/cancel", Map.of("reason", "operator canceled"));
+        assertEquals(200, cancel.statusCode(), cancel.body());
+        JsonNode canceled = awaitTask(taskId, task -> "canceled".equals(task.path("status").asText()), 8000);
+        assertEquals("canceled", node(canceled, "slow").path("status").asText());
+        assertEquals("canceled", node(canceled, "after").path("status").asText());
+        assertEquals("TASK_CANCELED", canceled.path("error").path("code").asText());
+        assertFalse(Files.exists(WORK_ROOT.resolve("dag/cancel-after.txt")));
+        assertEquals(1, canceled.path("attempts").size());
+        assertEquals("canceled", canceled.path("attempts").get(0).path("status").asText());
+
+        // Canceling an already canceled task is idempotent; starting it is not.
+        assertEquals(200, send("POST", "/api/v1/tasks/" + taskId + "/cancel", Map.of("reason", "again")).statusCode());
+        assertEquals("canceled", getTask(taskId).path("status").asText());
+        HttpResponse<String> start = send("POST", "/api/v1/tasks/" + taskId + "/start", null);
+        assertEquals(409, start.statusCode(), start.body());
+        assertTrue(start.body().contains("TASK_ALREADY_TERMINAL"));
+        List<String> types = eventTypes(taskId);
+        assertTrue(types.contains("task.cancel_requested"));
+        assertTrue(types.contains("task.canceled"));
+        assertTrue(types.contains("node.canceled"));
+    }
+
+    @Test
+    void cancelCreatedTaskAndManualTaskRetryReopensIt() throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("goal", "cancel created then retry");
+        request.put("autoStart", false);
+        request.put("maxParallelism", 2);
+        request.put("nodes", List.of(
+                delayNode("first", 120, List.of()),
+                delayNode("second", 120, List.of("first"))));
+        HttpResponse<String> created = send("POST", "/api/v1/tasks", request);
+        assertEquals(200, created.statusCode(), created.body());
+        String taskId = json(created.body()).path("taskId").asText();
+        assertEquals("created", getTask(taskId).path("status").asText());
+
+        assertEquals(200, send("POST", "/api/v1/tasks/" + taskId + "/cancel", Map.of("reason", "created never started")).statusCode());
+        JsonNode canceled = awaitTask(taskId, task -> "canceled".equals(task.path("status").asText()), 8000);
+        assertEquals("canceled", node(canceled, "first").path("status").asText());
+        assertEquals("canceled", node(canceled, "second").path("status").asText());
+        assertEquals(0, canceled.path("attempts").size());
+
+        HttpResponse<String> retry = send("POST", "/api/v1/tasks/" + taskId + "/retry",
+                Map.of("confirmUnsafe", false, "reason", "run the canceled plan again"));
+        assertEquals(200, retry.statusCode(), retry.body());
+        JsonNode done = awaitTask(taskId, task -> "succeeded".equals(task.path("status").asText()), 10000);
+        assertEquals("succeeded", done.path("status").asText());
+        assertEquals("succeeded", node(done, "first").path("status").asText());
+        assertEquals("succeeded", node(done, "second").path("status").asText());
+        assertEquals(1, attemptsFor(done, "first"));
+        assertEquals(1, attemptsFor(done, "second"));
+        assertEquals(2, done.path("attempts").size());
+
+        HttpResponse<String> retrySucceeded = send("POST", "/api/v1/tasks/" + taskId + "/retry",
+                Map.of("reason", "should be rejected"));
+        assertEquals(409, retrySucceeded.statusCode(), retrySucceeded.body());
+        assertTrue(retrySucceeded.body().contains("TASK_NOT_RETRYABLE"));
+    }
+
+    @Test
+    void automaticRetryUsesBackoffAndRespectsUnsafeDefaults() throws Exception {
+        Map<String, Object> safe = toolNode("safe", "file-read", Map.of("path", "dag/missing-retry.txt"), List.of());
+        safe.put("retryBackoffMs", 10);
+        safe.put("retryBackoffMaxMs", 40);
+        Map<String, Object> unsafe = commandNode("unsafe", "exit 1", List.of());
+        unsafe.put("retryBackoffMs", 10);
+        Map<String, Object> unsafeRetry = commandNode("unsafe-retry", "exit 1", List.of());
+        unsafeRetry.put("retryUnsafe", true);
+        unsafeRetry.put("maxAttempts", 2);
+        unsafeRetry.put("retryBackoffMs", 10);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("goal", "retry policy defaults");
+        request.put("autoStart", true);
+        request.put("maxParallelism", 3);
+        request.put("nodes", List.of(safe, unsafe, unsafeRetry));
+        HttpResponse<String> created = send("POST", "/api/v1/tasks", request);
+        assertEquals(200, created.statusCode(), created.body());
+        String taskId = json(created.body()).path("taskId").asText();
+        JsonNode done = awaitTask(taskId, task -> "failed".equals(task.path("status").asText()), 30000);
+        assertEquals("failed", done.path("status").asText());
+        assertEquals(3, attemptsFor(done, "safe"), "read tool must use the default 3 attempts");
+        assertEquals(1, attemptsFor(done, "unsafe"), "side-effect tool must not auto-retry by default");
+        assertEquals(2, attemptsFor(done, "unsafe-retry"), "explicit retryUnsafe must allow auto retry");
+        assertEquals(3, done.path("retryCount").asLong());
+        long scheduled = eventTypes(taskId).stream().filter("node.retry_scheduled"::equals).count();
+        assertEquals(3, scheduled);
+        assertNotNull(node(done, "safe").path("lastError"));
+        assertTrue(node(done, "safe").path("maxAttempts").asInt() == 3);
+        assertTrue(node(done, "safe").path("retryBackoffMs").asLong() == 10);
+    }
+
+    @Test
+    void automaticRetryRecoversAfterTransientEnvironmentFailure() throws Exception {
+        Path target = WORK_ROOT.resolve("dag/retry-heal.txt");
+        Files.createDirectories(target);
+        Files.writeString(target.resolve("blocker.txt"), "directory blocks the file target");
+        Map<String, Object> heal = writeNode("heal", "dag/retry-heal.txt", "healed", List.of());
+        heal.put("maxAttempts", 3);
+        heal.put("retryBackoffMs", 1200);
+        heal.put("retryBackoffMaxMs", 1200);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("goal", "transient failure heals");
+        request.put("autoStart", true);
+        request.put("nodes", List.of(heal));
+        HttpResponse<String> created = send("POST", "/api/v1/tasks", request);
+        assertEquals(200, created.statusCode(), created.body());
+        String taskId = json(created.body()).path("taskId").asText();
+        awaitTask(taskId, task -> "retry_wait".equals(node(task, "heal").path("status").asText())
+                && attemptsFor(task, "heal") == 1, 10000);
+
+        Files.delete(target.resolve("blocker.txt"));
+        Files.delete(target);
+        JsonNode done = awaitTask(taskId, task -> "succeeded".equals(task.path("status").asText()), 10000);
+        assertEquals("succeeded", done.path("status").asText());
+        assertEquals("healed", Files.readString(target));
+        assertEquals(2, attemptsFor(done, "heal"));
+        assertEquals("failed", done.path("attempts").get(0).path("status").asText());
+        assertEquals("succeeded", done.path("attempts").get(1).path("status").asText());
+        assertTrue(eventTypes(taskId).contains("node.retry_scheduled"));
+    }
+
+    @Test
+    void checkpointIsReadDuringRecoveryAndRepairsMissingNodeState() throws Exception {
+        String taskId = "task-checkpoint-" + java.util.UUID.randomUUID();
+        DagNodeSpec node = new DagNodeSpec("read", "read", "tool", List.of(), "file-read",
+                Map.of("path", "dag/missing-checkpoint.txt"), 5000L, null, 1, 10L, 10L, false);
+        DagStateStore.TaskRow task = stateStore.createTask(taskId, "checkpoint recovery", List.of(node), 1);
+        assertNotNull(stateStore.latestCheckpoint(taskId));
+
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + WORK_ROOT.resolve(".aether/state.sqlite"));
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("DELETE FROM node_states WHERE task_id='" + taskId + "'");
+        }
+        dagTaskService.recoverOnReady();
+        JsonNode done = awaitTask(taskId, value -> "failed".equals(value.path("status").asText()), 10000);
+        assertEquals(1, done.path("attempts").size(), "node state repaired from checkpoint must execute");
+        List<String> types = eventTypes(taskId);
+        assertTrue(types.contains("node.recovered_from_checkpoint"));
+        assertTrue(types.contains("task.checkpoint_verified"));
+
+        HttpResponse<String> response = send("GET", "/api/v1/tasks/" + taskId + "/checkpoints?limit=5", null);
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode checkpoints = json(response.body());
+        assertTrue(checkpoints.path("checkpoints").size() >= 1);
+        JsonNode latest = checkpoints.path("checkpoints").get(0);
+        assertEquals(task.planId(), latest.path("state").path("planId").asText());
+        assertTrue(latest.path("createdAt").asText().length() > 0);
+    }
+
+    @Test
+    void complexFanOutFanInSkipEdgesAndIndependentComponentsExecute() throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("goal", "fan-out fan-in skip edge and independent subgraphs");
+        request.put("maxParallelism", 4);
+        request.put("autoStart", true);
+        request.put("nodes", List.of(
+                delayNode("root", 80, List.of()),
+                delayNode("left", 120, List.of("root")),
+                delayNode("right", 80, List.of("root")),
+                delayNode("far", 60, List.of("root")),
+                delayNode("join", 40, List.of("left", "right", "far")),
+                delayNode("skip", 30, List.of("root", "join")),
+                delayNode("other-root", 50, List.of()),
+                delayNode("other-child", 50, List.of("other-root")),
+                delayNode("solo", 20, List.of())));
+        HttpResponse<String> created = send("POST", "/api/v1/tasks", request);
+        assertEquals(200, created.statusCode(), created.body());
+        String taskId = json(created.body()).path("taskId").asText();
+        JsonNode done = awaitTask(taskId, task -> "succeeded".equals(task.path("status").asText()), 15000);
+        assertEquals(9, done.path("attempts").size());
+        for (JsonNode node : done.path("nodes")) {
+            assertEquals("succeeded", node.path("status").asText(), node.path("id").asText());
+        }
+
+        Instant joinStart = null;
+        Instant joinEnd = null;
+        Instant skipStart = null;
+        Instant skipEnd = null;
+        Instant leftEnd = null;
+        Instant rightEnd = null;
+        Instant farEnd = null;
+        for (JsonNode attempt : done.path("attempts")) {
+            Instant start = Instant.parse(attempt.path("startedAt").asText());
+            Instant end = Instant.parse(attempt.path("endedAt").asText());
+            switch (attempt.path("nodeId").asText()) {
+                case "join" -> {
+                    joinStart = start;
+                    joinEnd = end;
+                }
+                case "skip" -> {
+                    skipStart = start;
+                    skipEnd = end;
+                }
+                case "left" -> leftEnd = end;
+                case "right" -> rightEnd = end;
+                case "far" -> farEnd = end;
+                default -> {
+                }
+            }
+        }
+        assertNotNull(joinStart);
+        Instant fanInReady = leftEnd.isAfter(rightEnd) ? leftEnd : rightEnd;
+        fanInReady = fanInReady.isAfter(farEnd) ? fanInReady : farEnd;
+        assertFalse(joinStart.isBefore(fanInReady), "join must wait for all three fan-in dependencies");
+        assertNotNull(skipStart);
+        assertFalse(skipStart.isBefore(joinEnd), "skip edge must wait for its far dependency");
     }
 }

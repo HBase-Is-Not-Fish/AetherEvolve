@@ -14,6 +14,16 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'AetherObservability',
+    path: '/observability',
+    component: () => import('#/views/observability/index.vue'),
+    meta: {
+      icon: 'lucide:activity',
+      order: 0,
+      title: $t('page.observability.title'),
+    },
+  },
+  {
     name: 'AetherModels',
     path: '/models',
     component: () => import('#/views/models/index.vue'),

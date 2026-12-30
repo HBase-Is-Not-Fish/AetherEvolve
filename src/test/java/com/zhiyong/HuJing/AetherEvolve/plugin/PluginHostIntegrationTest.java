@@ -580,6 +580,50 @@ class PluginHostIntegrationTest {
         assertEquals(200, disable(mismatch).statusCode());
     }
 
+    @Test
+    @Order(99)
+    void toolCallListingIsFilteredNewestFirstAndSummaryOnly() throws Exception {
+        JsonNode first = invoke("system-info", Map.of(), null, null);
+        JsonNode second = invoke("system-info", Map.of(), null, null);
+        String firstId = first.path("toolCallId").asText();
+        String secondId = second.path("toolCallId").asText();
+
+        JsonNode page = get("/api/v1/tool-calls?limit=1");
+        assertTrue(page.path("ok").asBoolean(), page.toString());
+        assertTrue(page.path("total").asInt() >= 2, page.toString());
+        assertEquals(1, page.path("limit").asInt());
+        assertEquals(1, page.path("calls").size(), page.toString());
+        assertEquals(secondId, page.path("calls").get(0).path("toolCallId").asText(), page.toString());
+        assertTrue(page.path("counts").path("succeeded").asInt() >= 2, page.toString());
+        assertTrue(page.path("counts").has("succeeded"), page.toString());
+        assertFalse(page.path("calls").get(0).has("output"), "list summaries must not include full output");
+        assertFalse(page.path("calls").get(0).has("logRef"));
+        assertFalse(page.path("calls").get(0).has("artifacts"));
+        assertEquals("system-info", page.path("calls").get(0).path("toolName").asText());
+
+        JsonNode filtered = get("/api/v1/tool-calls?limit=5&toolName=system-info&status=succeeded");
+        assertTrue(filtered.path("total").asInt() >= 2, filtered.toString());
+        assertTrue(filtered.path("calls").size() >= 1 && filtered.path("calls").size() <= 5, filtered.toString());
+        for (JsonNode call : filtered.path("calls")) {
+            assertEquals("system-info", call.path("toolName").asText());
+            assertEquals("succeeded", call.path("status").asText());
+            assertFalse(call.has("output"));
+        }
+        assertEquals("system-info", filtered.path("filters").path("toolName").asText());
+        assertEquals("succeeded", filtered.path("filters").path("status").asText());
+
+        JsonNode none = get("/api/v1/tool-calls?taskId=task-does-not-exist");
+        assertEquals(0, none.path("total").asInt(), none.toString());
+        assertEquals(0, none.path("calls").size());
+        JsonNode badStatus = get("/api/v1/tool-calls?status=no-such-status");
+        assertEquals(0, badStatus.path("total").asInt(), badStatus.toString());
+
+        // The single-call endpoint still exposes the full stored output.
+        JsonNode detail = get("/api/v1/tool-calls/" + firstId);
+        assertTrue(detail.path("output").isObject(), detail.toString());
+        assertTrue(firstId.startsWith("tc-"));
+    }
+
     private JsonNode overviewProvider(String name) throws Exception {
         for (JsonNode provider : get("/api/v1/models").path("pluginProviders")) {
             if (name.equals(provider.path("name").asText())) {

@@ -20,8 +20,10 @@ else
 fi
 
 pnpm --dir web install --frozen-lockfile
+rm -rf web/apps/web-antd/dist
 pnpm --dir web run build:antd
+rm -rf target
 $maven -B test
 $maven -B -DskipTests package
 
-sha256sum target/aether-0.0.7.0.jar target/aether-0.0.7.0-plugin-api-0.1.jar target/aether-0.0.7.0-supervisor.jar
+sha256sum target/aether-0.0.8.0.jar target/aether-0.0.8.0-plugin-api-0.1.jar target/aether-0.0.8.0-supervisor.jar

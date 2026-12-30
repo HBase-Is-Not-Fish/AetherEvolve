@@ -35,7 +35,7 @@ public class ExecutionProjectionService {
             "0.0.5.0 之前的 token/model/tool/DAG 历史尚未回填到 execution_events；只读适配器留待后续",
             "DAG 任务当前没有 sessionId 事实，DAG 事件中 sessionId 为空并标记 unlinked",
             "provider 解析前的模型失败不产生 model.call.* 事件；仍只在既有模型调用 JSON 中留痕",
-            "上下文/Prompt Manifest、Worker/租约、完整 DAG 运营台、集群与审计导出属于 O1–O5，本版未实现"
+            "0.0.8.0 提供基于持久化消息的上下文浏览，但不是 Prompt Manifest/逐轮完整 prompt 快照/逐消息 token 采集；Worker/租约、完整 DAG 运营台、集群与审计导出属于 O1–O5，本版未实现"
     );
     private final ExecutionEventStore store;
     private final ExecutionIngestHealthStore healthStore;
@@ -47,14 +47,32 @@ public class ExecutionProjectionService {
 
     public Map<String, Object> events(String taskId, String sessionId, String callId, String toolCallId,
                                       String type, String cursor, Integer limit) {
+        return events(taskId, sessionId, callId, toolCallId, type, cursor, limit, "asc");
+    }
+
+    public Map<String, Object> events(String taskId, String sessionId, String callId, String toolCallId,
+                                      String type, String cursor, Integer limit, String order) {
         String cleanTask = clean(taskId);
         String cleanSession = clean(sessionId);
         String cleanCall = clean(callId);
         String cleanToolCall = clean(toolCallId);
         String cleanType = clean(type);
+        String trimmedOrder = order == null ? "" : order.trim();
+        boolean descending;
+        String resolvedOrder;
+        if (trimmedOrder.isEmpty() || "asc".equalsIgnoreCase(trimmedOrder)) {
+            descending = false;
+            resolvedOrder = "asc";
+        } else if ("desc".equalsIgnoreCase(trimmedOrder)) {
+            descending = true;
+            resolvedOrder = "desc";
+        } else {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "EXECUTION_ORDER_INVALID", "order 必须为 asc 或 desc");
+        }
         int pageLimit = validateLimit(limit);
-        long after = parseCursor(cursor);
-        List<ExecutionEvent> rows = store.query(cleanTask, cleanSession, cleanCall, cleanToolCall, cleanType, after, pageLimit + 1);
+        long boundary = descending && (cursor == null || cursor.isBlank()) ? Long.MAX_VALUE : parseCursor(cursor);
+        List<ExecutionEvent> rows = store.query(cleanTask, cleanSession, cleanCall, cleanToolCall, cleanType,
+                boundary, pageLimit + 1, descending);
         boolean hasMore = rows.size() > pageLimit;
         if (hasMore) {
             rows = rows.subList(0, pageLimit);
@@ -89,6 +107,7 @@ public class ExecutionProjectionService {
         result.put("count", views.size());
         result.put("hasMore", hasMore);
         result.put("nextCursor", nextCursor);
+        result.put("order", resolvedOrder);
         result.put("unlinkedEvents", unlinkedEvents);
         result.put("unknownEvents", unknownEvents);
         result.put("events", views);

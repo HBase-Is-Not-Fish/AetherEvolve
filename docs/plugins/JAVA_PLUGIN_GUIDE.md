@@ -54,7 +54,7 @@
 
 ## 3. Java API（`com.zhiyong.HuJing.AetherEvolve.plugin.api`）
 
-编译插件只需 `target/aether-0.0.7.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
+编译插件只需 `target/aether-0.0.8.0-plugin-api-0.1.jar`；API 只依赖 JDK，不暴露 Spring/Jackson/SLF4J。
 
 | 类型 | 作用 |
 |---|---|

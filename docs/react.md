@@ -1,6 +1,6 @@
 # 最小 ReAct 闭环（0.0.7.0）
 
-> 适用核心：`0.0.7.0` ｜ 状态：API 级最小实现（本版还没有 ReAct 专用页面）｜ 许可：Apache License 2.0
+> 适用核心：`0.0.7.0` 起；`0.0.8.0` 增加“执行观测”页 ｜ 状态：API 级最小实现 + 运行观测/控制页面 ｜ 许可：Apache License 2.0
 > 本页说明 0.0.7.0 新增的有界 ReAct 运行器：模型锁定、工具循环、预算、暂停/恢复/取消、恢复与终态复核。它复用现有模型接入、工具宿主、Token 账本与 O0 执行观测。
 
 ## 1. 它是什么、不是什么
@@ -8,7 +8,7 @@
 - **是**：一次运行创建时固定 provider/model，由模型在允许的工具中选择；宿主真实执行工具、把观察写回对话、再让模型决策；直到模型给出最终回答或触发硬预算。最终回答还会经过一轮**只读工具复核**。
 - **不是**：不是完整聊天工作台/工具卡片 UI，不是动态 DAG 规划器，不是长期记忆或摘要式上下文压缩，不提供多 Agent/自进化。这些属于后续版本。
 - 模型无关：运行器不含模型名判断；provider/model 由创建请求指定（默认 `basalt-local` / `Qwen3.8-Flash-Next`，可在 `application.properties` 的 `aether.react.default-provider` / `aether.react.default-model` 调整）。**一次运行内始终锁定同一目标，不自动改投或重试其他模型**；每次模型调用都在调用记录中留下 `routing.status=locked`、`routing.router=explicit:model-lock`。
-- 0.0.7.0 没有 React 管理页面；通过下述 HTTP API 操作。页面/可观测面板安排在 0.0.8.0。
+- 0.0.7.0 只有 HTTP API；0.0.8.0 起可在“执行观测”页（`/#/observability`）打开 ReAct 运行详情，查看预算、时间线、上下文与 O0 事件，并在详情中暂停/恢复/取消；HTTP API 仍是完整控制面。见[执行观测](observability.md)。
 
 ## 2. API
 
@@ -151,7 +151,7 @@ Invoke-RestMethod "$base/api/v1/react/runs/$runId/cancel" -Method Post -Headers 
 
 ## 6. 已知边界
 
-- 0.0.7.0 的 ReAct 只有 API，没有可视化页面/工具卡片；Chat Lite 页面仍不暴露工具/ReAct。0.0.8.0 将增加面向用户的可观测性 UI。
+- 0.0.8.0 起 ReAct 有执行观测页/运行详情（不是聊天工具卡片）；Chat Lite 页面仍不暴露工具/ReAct。观测页不提供 Prompt Manifest、逐轮完整 prompt 快照或逐消息 token 计数。
 - 不做动态 DAG 改图/规划、长期记忆、上下文压缩、MCP、多 Agent、自进化闭环；也不做模型自动重试。
 - 工具输出会进入模型消息与运行 JSON（观察有 8000 字符截断但记录可能更长）；不要用有副作用工具或不可信插件处理不信任输入。
 - Java 进程内插件与工具是受信任代码，不是沙箱；只安装信任的插件。

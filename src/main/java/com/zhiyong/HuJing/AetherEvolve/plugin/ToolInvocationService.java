@@ -2,6 +2,7 @@ package com.zhiyong.HuJing.AetherEvolve.plugin;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -286,19 +287,130 @@ public class ToolInvocationService {
         return record;
     }
 
+    /**
+     * Read-only, newest-first summary listing for the operator observability
+     * page. Full output stays behind the existing single-call endpoint so a
+     * table refresh never has to load every tool result into memory.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> listCalls(int requestedLimit, String taskId, String status, String toolName) throws Exception {
+        int limit = Math.max(1, Math.min(requestedLimit, 200));
+        String cleanTask = cleanFilter(taskId);
+        String cleanStatus = cleanFilter(status);
+        String cleanToolName = cleanFilter(toolName);
+        List<Map<String, Object>> matched = new ArrayList<>();
+        int skippedFiles = 0;
+        Path dir = callsDir();
+        if (Files.isDirectory(dir)) {
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "*.json")) {
+                for (Path file : files) {
+                    if (!Files.isRegularFile(file)) {
+                        continue;
+                    }
+                    Map<String, Object> record;
+                    try {
+                        record = mapper.readValue(file.toFile(), Map.class);
+                    } catch (Exception exception) {
+                        skippedFiles++;
+                        log.debug("tool.call.list.skipped file={} reason={}", file.getFileName(), exception.getClass().getSimpleName());
+                        continue;
+                    }
+                    if (cleanTask != null && !cleanTask.equals(record.get("taskId"))) {
+                        continue;
+                    }
+                    if (cleanStatus != null && (record.get("status") == null
+                            || !cleanStatus.equalsIgnoreCase(String.valueOf(record.get("status"))))) {
+                        continue;
+                    }
+                    if (cleanToolName != null && !cleanToolName.equals(record.get("toolName"))) {
+                        continue;
+                    }
+                    matched.add(record);
+                }
+            }
+        }
+        matched.sort((left, right) -> {
+            int started = String.valueOf(right.getOrDefault("startedAt", ""))
+                    .compareTo(String.valueOf(left.getOrDefault("startedAt", "")));
+            if (started != 0) {
+                return started;
+            }
+            return String.valueOf(right.getOrDefault("toolCallId", ""))
+                    .compareTo(String.valueOf(left.getOrDefault("toolCallId", "")));
+        });
+        Map<String, Object> counts = new LinkedHashMap<>();
+        for (Map<String, Object> record : matched) {
+            String key = String.valueOf(record.getOrDefault("status", "unknown"));
+            Object previous = counts.get(key);
+            counts.put(key, previous instanceof Number number ? number.intValue() + 1 : 1);
+        }
+        int total = matched.size();
+        List<Map<String, Object>> page = new ArrayList<>();
+        for (Map<String, Object> record : matched.subList(0, Math.min(limit, total))) {
+            Map<String, Object> summary = new LinkedHashMap<>(record);
+            summary.remove("output");
+            summary.remove("logRef");
+            summary.remove("artifacts");
+            page.add(summary);
+        }
+        Map<String, Object> filters = new LinkedHashMap<>();
+        if (cleanTask != null) {
+            filters.put("taskId", cleanTask);
+        }
+        if (cleanStatus != null) {
+            filters.put("status", cleanStatus);
+        }
+        if (cleanToolName != null) {
+            filters.put("toolName", cleanToolName);
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("total", total);
+        response.put("returned", page.size());
+        response.put("limit", limit);
+        response.put("counts", counts);
+        response.put("skippedFiles", skippedFiles);
+        response.put("filters", filters);
+        response.put("calls", page);
+        return response;
+    }
+
+    private static String cleanFilter(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     private void persist(Map<String, Object> record) throws Exception {
         Path target = callsDir().resolve(record.get("toolCallId") + ".json");
         Files.createDirectories(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), ".tool-call-", ".tmp");
         try {
             mapper.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(), record);
-            try {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
+            replaceWithRetry(temporary, target);
         } finally {
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
+     * Windows 上短生命周期扫描器/索引器会瞬时占用刚写完的文件，导致
+     * ATOMIC_MOVE 抛出 AccessDeniedException。这里只对这类瞬时文件系统错误
+     * 做很短的重试；持续失败仍然抛出，不能把未落盘的调用伪装成成功记录。
+     */
+    private static void replaceWithRetry(Path temporary, Path target) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                try {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException exception) {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                return;
+            } catch (java.nio.file.FileSystemException exception) {
+                if (attempt >= 5) {
+                    throw exception;
+                }
+                Thread.sleep(25L * attempt);
+            }
         }
     }
 

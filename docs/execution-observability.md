@@ -1,6 +1,6 @@
 # 统一执行观测地基（O0）
 
-本页说明由 `0.0.5.1` 引入、`0.0.5.2` 继续保留的最小执行观测切片。它只建立统一事实契约、关联 ID、追加式事件存储和只读查询接缝；不是完整运营台，也不重写既有 Token 账本、计价、DAG 状态或分析页。Chat Lite（0.0.5.2）继续通过 O0 模型事件记录调用，不改变本页契约。
+本页说明由 `0.0.5.1` 引入、后续版本继续保留的最小执行观测切片。它只建立统一事实契约、关联 ID、追加式事件存储和只读查询接缝；不是完整运营台，也不重写既有 Token 账本、计价、DAG 状态或分析页。`0.0.8.0` 新增只读“执行观测”页消费这些事件/健康与既有运行记录（见[执行观测](observability.md)）；Chat Lite（0.0.5.2）继续通过 O0 模型事件记录调用，不改变本页契约。
 
 ## 1. 能回答什么
 
@@ -9,7 +9,7 @@
 - 哪些关联字段缺失（`unlinked`）、哪些操作缺少终态（`unknown/terminal_missing`）；
 - 执行事件写入是否失败（失败不会改写工具/模型结果，但会留下缺口）。
 
-本版不提供上下文浏览器、Prompt Manifest、Worker/租约、完整 DAG 运营台、集群或审计导出；这些属于设计文档中的 O1–O5。
+0.0.8.0 的“执行观测”页提供基于持久化 ReAct messages 的上下文查看与逐轮实际 usage，但它不是 Prompt Manifest、逐轮完整 prompt 快照或逐消息 token 采集；Prompt Manifest、Worker/租约、完整 DAG 运营台、集群与审计导出仍属于设计文档中的 O1–O5。
 
 ## 2. 事件信封 v1
 
@@ -58,7 +58,7 @@
 
 ### `GET /api/v1/execution/events`
 
-过滤参数：`taskId`、`sessionId`、`callId`、`toolCallId`、`type`。分页：`limit`（1..200，默认 50）与 `cursor`（上一页最后一条 `localSeq`）。结果按 `localSeq` 升序，响应返回 `hasMore`、`nextCursor`、`count`、`unlinkedEvents`、`unknownEvents`、`contract`。
+过滤参数：`taskId`、`sessionId`、`callId`、`toolCallId`、`type`。分页：`limit`（1..200，默认 50）与 `cursor`；排序参数 `order=asc|desc`（默认 `asc`）。`asc` 按本机 `localSeq` 升序，`cursor` 是上一页最后一条；`desc` 最新优先，`cursor` 是早于该条的上界；非法 `order` 返回 400 `EXECUTION_ORDER_INVALID`。响应返回 `order`、`hasMore`、`nextCursor`、`count`、`unlinkedEvents`、`unknownEvents`、`contract`。
 
 每条事件包含信封字段、`linkage` 与 `unlinkedFields[]`。
 
@@ -88,14 +88,14 @@
 1. 0.0.5.0 之前的 `token_usage`/模型 JSON/工具 JSON/DAG 历史没有自动回填到 `execution_events`。
 2. DAG 任务目前没有 `sessionId` 事实，因此 DAG 链路的 `sessionId` 显示 `unlinked`；模型调用带 `X-Aether-Session-Id` 时显示真实关联。
 3. provider 解析前的模型失败不产生 `model.call.*` 事件，仍只在原有模型调用 JSON 中。
-4. 无上下文/Prompt Manifest、Worker/租约/epoch、完整 DAG 运营台、集群、验收证据投影或审计导出；这些是 O1–O5。
-5. 事件表只追加，暂无保留/清理策略；读取 API 只读，无写入/删除/重建维护入口；无新增运营台 UI。
+4. 0.0.8.0 有基于持久化消息的上下文浏览与逐轮实际 usage；仍无 Prompt Manifest/逐轮完整 prompt 快照/逐消息 token 采集、Worker/租约/epoch、完整 DAG 运营台、集群、验收证据投影或审计导出；这些是 O1–O5。
+5. 事件表只追加，暂无保留/清理策略；读取 API 只读，无写入/删除/重建维护入口；0.0.8.0 新增的运营观测页只消费既有读取接口（ReAct 控制按钮走既有 ReAct API），不改变 O0 写入/契约。
 6. 跨节点顺序、容量与实时 SSE 更新不属于 O0；当前只提供本机 `localSeq`、稳定事件 ID 与分页读接口。
 
 ## 8. 验证
 
 - JUnit：`ExecutionEventStoreTest`（schema v3/重开/幂等/失败日志）、`ExecutionObservabilityIntegrationTest`（真实 DAG 工具链、模型 `callId`/`sessionId`、未关联、`unknown/terminal_missing`、游标分页）。
-- 真实进程重启：`python -X utf8 tests/v0.0.5.2/execution-restart-smoke.py`（使用实际打包 jar；启动真实 DAG 链路、停止并重新启动同一 workRoot 后核对事件/时间线）。
+- 真实进程重启：`python -X utf8 tests/v0.0.8.0/execution-restart-smoke.py`（使用实际打包 jar；启动真实 DAG 链路、停止并重新启动同一 workRoot 后核对事件/时间线）。
 - 回归：`mvn -B -o test`；HTTP/DAG/update/Windows/Ubuntu 真实 Chrome 脚本；现有 Token 账本/分析页不回归。
 
 契约与实现见 `src/main/java/com/zhiyong/HuJing/AetherEvolve/execution/`。

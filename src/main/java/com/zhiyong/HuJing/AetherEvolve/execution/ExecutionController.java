@@ -30,8 +30,9 @@ public class ExecutionController {
             @RequestParam(value = "toolCallId", required = false) String toolCallId,
             @RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "cursor", required = false) String cursor,
-            @RequestParam(value = "limit", required = false) Integer limit) {
-        return projection.events(taskId, sessionId, callId, toolCallId, type, cursor, limit);
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "order", required = false, defaultValue = "asc") String order) {
+        return projection.events(taskId, sessionId, callId, toolCallId, type, cursor, limit, order);
     }
 
     @GetMapping("/timeline")

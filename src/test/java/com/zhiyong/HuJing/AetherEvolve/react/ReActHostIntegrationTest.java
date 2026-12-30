@@ -343,6 +343,58 @@ class ReActHostIntegrationTest {
     }
 
     @Test
+    void runListIncludesAggregatedUsageAndStatusCounts() throws Exception {
+        actScripts = List.of(
+                Script.immediate(toolResponse("call_list_sys_1", "system-info", "{}")),
+                Script.immediate(finalResponse("已读取当前节点信息，用于可观测性列表测试。")));
+        reviewScripts = List.of(
+                Script.immediate(toolResponse("call_list_sys_2", "system-info", "{}")),
+                Script.immediate(finalResponse("{\"verdict\":\"pass\",\"reason\":\"fresh read-only re-check passed for list test\"}")));
+        Map<String, Object> body = runBody("为执行观测列表生成一次真实只读工具调用。", List.of("system-info"), limits(6, 4, 30000, 3, 2));
+
+        JsonNode created = create(body);
+        String runId = created.path("runId").asText();
+        JsonNode run = await(runId, Set.of("completed", "failed", "limited", "timeout", "canceled"), 15000);
+        assertEquals("completed", run.path("status").asText(), run.toString());
+
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/react/runs?limit=50"))
+                .header("Authorization", "Bearer " + token).GET().build();
+        HttpResponse<String> listed = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, listed.statusCode(), listed.body());
+        JsonNode list = MAPPER.readTree(listed.body());
+        assertTrue(list.path("ok").asBoolean(), list.toString());
+        assertTrue(list.path("total").asInt() >= 1, list.toString());
+        assertTrue(list.path("counts").path("completed").asInt() >= 1, list.toString());
+        JsonNode summary = null;
+        for (JsonNode item : list.path("runs")) {
+            if (runId.equals(item.path("runId").asText())) {
+                summary = item;
+                break;
+            }
+        }
+        assertNotNull(summary, list.toString());
+        assertEquals("completed", summary.path("status").asText());
+        assertEquals("pass", summary.path("reviewVerdict").asText());
+        JsonNode usage = summary.path("usage");
+        assertEquals(4, usage.path("calls").asInt(), usage.toString());
+        assertEquals(4, usage.path("knownUsageCalls").asInt(), usage.toString());
+        assertEquals(0, usage.path("unknownUsageCalls").asInt(), usage.toString());
+        assertEquals(72, usage.path("totalTokens").asInt(), usage.toString());
+        assertEquals(44, usage.path("promptTokens").asInt(), usage.toString());
+        assertEquals(28, usage.path("completionTokens").asInt(), usage.toString());
+        assertFalse(summary.has("messages"), "run list summaries must not carry the full persisted message list");
+
+        long summed = 0;
+        for (JsonNode round : run.path("rounds")) {
+            summed += round.path("usage").path("totalTokens").asLong();
+        }
+        for (JsonNode round : run.path("review").path("rounds")) {
+            summed += round.path("usage").path("totalTokens").asLong();
+        }
+        assertEquals(72L, summed);
+    }
+
+    @Test
     void toolFailuresInvalidArgumentsAndUnknownToolsBecomeObservations() throws Exception {
         List<Map<String, Object>> calls = new ArrayList<>();
         calls.add(toolCall("call_ok", "system-info", "{}"));

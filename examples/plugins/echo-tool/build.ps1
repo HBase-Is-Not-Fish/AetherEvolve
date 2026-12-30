@@ -4,7 +4,7 @@ param([string]$ApiJar = '')
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
 if ([string]::IsNullOrWhiteSpace($ApiJar)) {
-    $ApiJar = Join-Path $repoRoot 'target\aether-0.0.7.0-plugin-api-0.1.jar'
+    $ApiJar = Join-Path $repoRoot 'target\aether-0.0.8.0-plugin-api-0.1.jar'
 }
 if (-not (Test-Path -LiteralPath $ApiJar -PathType Leaf)) {
     throw "API jar not found: $ApiJar. Build the core first (scripts/build.ps1)."

@@ -184,6 +184,17 @@ public class ExecutionEventStore {
 
     public synchronized List<ExecutionEvent> query(String taskId, String sessionId, String callId, String toolCallId,
                                                     String type, long afterLocalSeq, int limit) {
+        return query(taskId, sessionId, callId, toolCallId, type, afterLocalSeq, limit, false);
+    }
+
+    /**
+     * Read events ordered by localSeq. Ascending treats the boundary as an
+     * exclusive lower bound (classic "after" cursor); descending treats it as
+     * an exclusive upper bound ("before" cursor) so newest-first paging works
+     * without changing stored facts.
+     */
+    public synchronized List<ExecutionEvent> query(String taskId, String sessionId, String callId, String toolCallId,
+                                                    String type, long boundaryLocalSeq, int limit, boolean descending) {
         ensureOpen();
         if (limit < 1) {
             return List.of();
@@ -191,18 +202,18 @@ public class ExecutionEventStore {
         StringBuilder sql = new StringBuilder("SELECT local_seq,schema_version,event_id,type,occurred_at_ms,recorded_at_ms,source,actor,"
                 + "session_id,task_id,plan_id,plan_revision,node_id,attempt_id,call_id,tool_call_id,"
                 + "correlation_id,causation_id,status,payload_json,payload_ref,payload_sha256,payload_bytes "
-                + "FROM execution_events WHERE local_seq > ?");
+                + "FROM execution_events WHERE local_seq " + (descending ? "<" : ">") + " ?");
         List<String> values = new ArrayList<>();
         addFilter(sql, values, "task_id", taskId);
         addFilter(sql, values, "session_id", sessionId);
         addFilter(sql, values, "call_id", callId);
         addFilter(sql, values, "tool_call_id", toolCallId);
         addFilter(sql, values, "type", type);
-        sql.append(" ORDER BY local_seq ASC LIMIT ?");
+        sql.append(descending ? " ORDER BY local_seq DESC LIMIT ?" : " ORDER BY local_seq ASC LIMIT ?");
         List<ExecutionEvent> result = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
             int i = 1;
-            statement.setLong(i++, afterLocalSeq);
+            statement.setLong(i++, boundaryLocalSeq);
             for (String value : values) {
                 statement.setString(i++, value);
             }

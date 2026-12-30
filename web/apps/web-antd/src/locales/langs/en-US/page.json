@@ -18,6 +18,9 @@
   "models": {
     "title": "Models"
   },
+  "observability": {
+    "title": "Observability"
+  },
   "system": {
     "title": "System",
     "update": "Updates"

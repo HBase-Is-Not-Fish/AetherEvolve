@@ -43,6 +43,9 @@ public class DagTaskService {
     private static final Logger log = LoggerFactory.getLogger(DagTaskService.class);
     private static final Pattern NODE_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$");
     private static final Set<String> TERMINAL = Set.of("succeeded", "failed", "canceled", "blocked");
+    private static final int DEFAULT_SAFE_MAX_ATTEMPTS = 3;
+    private static final long DEFAULT_RETRY_BACKOFF_MS = 500;
+    private static final long DEFAULT_RETRY_BACKOFF_MAX_MS = 30_000;
     private final DagStateStore store;
     private final ToolInvocationService tools;
     private final ToolRegistry registry;
@@ -91,12 +94,149 @@ public class DagTaskService {
             if (TERMINAL.contains(task.status())) {
                 throw new ApiException(HttpStatus.CONFLICT, "TASK_ALREADY_TERMINAL", "任务已终止: " + task.status());
             }
+            if ("canceling".equals(task.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "TASK_CANCELING", "任务正在取消，不能再启动");
+            }
             if (!"created".equals(task.status()) && handle.loopActive.get()) {
                 return view(taskId);
             }
             startLoop(handle);
         }
         return view(taskId);
+    }
+
+    public Map<String, Object> cancelTask(String taskId, String reason) {
+        TaskHandle handle = handle(taskId);
+        synchronized (handle.lock) {
+            DagStateStore.TaskRow task = requireTask(taskId);
+            if (TERMINAL.contains(task.status())) {
+                if ("canceled".equals(task.status())) {
+                    return view(taskId);
+                }
+                throw new ApiException(HttpStatus.CONFLICT, "TASK_ALREADY_TERMINAL", "任务已终止，不能取消: " + task.status());
+            }
+            boolean firstRequest = !"canceling".equals(task.status());
+            handle.cancelRequested = true;
+            handle.cancelReason = reason;
+            if (firstRequest) {
+                store.requestCancel(taskId, reason);
+            }
+            interruptNodeThreads(handle);
+            startLoop(handle);
+            handle.lock.notifyAll();
+        }
+        log.info("dag.task.cancel_requested taskId={} reason={}", taskId, reason);
+        return view(taskId);
+    }
+
+    public Map<String, Object> retryTask(String taskId, Boolean confirmUnsafe, String reason) {
+        return retrySubgraph(taskId, null, true, confirmUnsafe, reason);
+    }
+
+    public Map<String, Object> retryNode(String taskId, String nodeId, Boolean confirmUnsafe, String reason) {
+        return retrySubgraph(taskId, nodeId, false, confirmUnsafe, reason);
+    }
+
+    private Map<String, Object> retrySubgraph(String taskId, String nodeId, boolean wholeTask, Boolean confirmUnsafe, String reason) {
+        TaskHandle handle = handle(taskId);
+        synchronized (handle.lock) {
+            DagStateStore.TaskRow task = requireTask(taskId);
+            if (!TERMINAL.contains(task.status()) || "succeeded".equals(task.status())) {
+                throw new ApiException(HttpStatus.CONFLICT, "TASK_NOT_RETRYABLE",
+                        "只有 failed/blocked/canceled 任务可人工重试，当前: " + task.status());
+            }
+            List<DagStateStore.NodeRow> rows = store.nodesForPlan(taskId, task.planId());
+            Map<String, DagStateStore.NodeRow> byId = new LinkedHashMap<>();
+            Map<String, List<String>> children = new LinkedHashMap<>();
+            for (DagStateStore.NodeRow row : rows) {
+                byId.put(row.spec().id(), row);
+                children.put(row.spec().id(), new ArrayList<>());
+            }
+            for (DagStateStore.NodeRow row : rows) {
+                for (String dependency : row.spec().dependsOn()) {
+                    children.getOrDefault(dependency, List.of()).add(row.spec().id());
+                }
+            }
+            Set<String> reset = new LinkedHashSet<>();
+            if (wholeTask) {
+                for (DagStateStore.NodeRow row : rows) {
+                    if (!"succeeded".equals(row.state())) {
+                        reset.add(row.spec().id());
+                    }
+                }
+            } else {
+                DagStateStore.NodeRow selected = nodeId == null ? null : byId.get(nodeId);
+                if (selected == null) {
+                    throw new ApiException(HttpStatus.NOT_FOUND, "NODE_NOT_FOUND", "节点不存在: " + nodeId);
+                }
+                if (!Set.of("failed", "unknown", "canceled").contains(selected.state())) {
+                    throw new ApiException(HttpStatus.CONFLICT, "NODE_NOT_RETRYABLE",
+                            "只有 failed/unknown/canceled 节点可人工重试，当前: " + selected.state());
+                }
+                for (String dependency : selected.spec().dependsOn()) {
+                    DagStateStore.NodeRow upstream = byId.get(dependency);
+                    if (upstream == null || !"succeeded".equals(upstream.state())) {
+                        throw new ApiException(HttpStatus.CONFLICT, "NODE_DEPENDENCIES_NOT_SUCCEEDED",
+                                "重试该节点前，其依赖必须已成功: " + dependency);
+                    }
+                }
+                List<String> stack = new ArrayList<>();
+                stack.add(selected.spec().id());
+                while (!stack.isEmpty()) {
+                    String current = stack.remove(stack.size() - 1);
+                    if (!reset.add(current)) {
+                        continue;
+                    }
+                    for (String child : children.getOrDefault(current, List.of())) {
+                        if (!"succeeded".equals(byId.get(child).state())) {
+                            stack.add(child);
+                        }
+                    }
+                }
+            }
+            if (reset.isEmpty()) {
+                throw new ApiException(HttpStatus.CONFLICT, "NOTHING_TO_RETRY", "没有可重试的未成功节点");
+            }
+            Map<String, Integer> attemptCounts = new LinkedHashMap<>();
+            for (DagStateStore.AttemptRow attempt : store.attempts(taskId)) {
+                attemptCounts.merge(attempt.nodeId(), 1, Integer::sum);
+            }
+            List<String> unsafe = new ArrayList<>();
+            for (String id : reset) {
+                DagStateStore.NodeRow row = byId.get(id);
+                if (row == null) {
+                    continue;
+                }
+                if ("running".equals(row.state())) {
+                    throw new ApiException(HttpStatus.CONFLICT, "NODE_RUNNING", "节点仍在运行，不能重试: " + id);
+                }
+                boolean hadAttempt = attemptCounts.getOrDefault(id, 0) > 0;
+                boolean sideEffectTool = "tool".equals(row.spec().kind()) && isSideEffect(row.spec().toolName());
+                if ("unknown".equals(row.state()) || (hadAttempt && sideEffectTool)) {
+                    unsafe.add(id);
+                }
+            }
+            if (!unsafe.isEmpty() && !Boolean.TRUE.equals(confirmUnsafe)) {
+                throw new ApiException(HttpStatus.CONFLICT, "RETRY_UNSAFE_CONFIRMATION_REQUIRED",
+                        "以下节点有副作用或结果未知，重试可能重复执行，必须显式确认: " + String.join(", ", unsafe));
+            }
+            handle.cancelRequested = false;
+            handle.cancelReason = null;
+            store.resetNodesForRetry(taskId, new ArrayList<>(reset), unsafe, reason, "operator");
+            startLoop(handle);
+            handle.lock.notifyAll();
+            log.info("dag.task.retry_requested taskId={} nodes={} unsafe={} confirmUnsafe={} reason={}",
+                    taskId, reset, unsafe, confirmUnsafe, reason);
+        }
+        return view(taskId);
+    }
+
+    private void interruptNodeThreads(TaskHandle handle) {
+        for (Thread thread : new ArrayList<>(handle.nodeThreads.values())) {
+            if (thread != null) {
+                thread.interrupt();
+            }
+        }
     }
 
     public Map<String, Object> revise(String taskId, String reason, List<DagNodeSpec> add, List<String> remove, List<DagNodeSpec> replace) {
@@ -198,6 +338,26 @@ public class DagTaskService {
         return response;
     }
 
+    public Map<String, Object> checkpoints(String taskId, int limit) {
+        requireTask(taskId);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (DagStateStore.CheckpointRow checkpoint : store.checkpoints(taskId, limit <= 0 ? 20 : limit)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("checkpointId", checkpoint.checkpointId());
+            item.put("eventSeq", checkpoint.eventSeq());
+            item.put("createdAt", checkpoint.createdAt());
+            item.put("state", readJson(checkpoint.stateJson()));
+            items.add(item);
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("taskId", taskId);
+        response.put("returned", items.size());
+        response.put("limit", Math.max(1, Math.min(limit <= 0 ? 20 : limit, 200)));
+        response.put("checkpoints", items);
+        return response;
+    }
+
     private DagStateStore.TaskRow requireTask(String taskId) {
         DagStateStore.TaskRow task = store.getTask(taskId);
         if (task == null) {
@@ -235,6 +395,21 @@ public class DagTaskService {
         Map<String, Object> response = summary(task);
         response.put("ok", true);
         List<DagStateStore.NodeRow> rows = store.nodesForPlan(taskId, task.planId());
+        List<DagStateStore.AttemptRow> attemptRows = store.attempts(taskId);
+        Map<String, Integer> nodeAttempts = new LinkedHashMap<>();
+        Map<String, Long> nodeElapsed = new LinkedHashMap<>();
+        for (DagStateStore.AttemptRow attempt : attemptRows) {
+            nodeAttempts.merge(attempt.nodeId(), 1, Integer::sum);
+            if (attempt.startedAt() != null && attempt.endedAt() != null) {
+                try {
+                    nodeElapsed.merge(attempt.nodeId(),
+                            java.time.Duration.between(Instant.parse(attempt.startedAt()), Instant.parse(attempt.endedAt())).toMillis(),
+                            Long::sum);
+                } catch (Exception ignored) {
+                    // Malformed historical timestamps are not turned into fake durations.
+                }
+            }
+        }
         Map<String, String> states = new LinkedHashMap<>();
         for (DagStateStore.NodeRow row : rows) {
             states.put(row.spec().id(), row.state());
@@ -251,6 +426,17 @@ public class DagTaskService {
             node.put("arguments", spec.arguments());
             node.put("timeoutMs", spec.timeoutMs());
             node.put("durationMs", spec.durationMs());
+            boolean safe = safeNode(spec);
+            node.put("safeToRetry", safe);
+            node.put("maxAttempts", maxAttempts(spec));
+            node.put("retryBackoffMs", backoffBaseMs(spec));
+            node.put("retryBackoffMaxMs", backoffMaxMs(spec));
+            node.put("retryUnsafe", Boolean.TRUE.equals(spec.retryUnsafe()));
+            node.put("nextAttemptAt", row.nextAttemptAt());
+            node.put("lastError", row.errorJson() == null ? null : readJson(row.errorJson()));
+            node.put("attemptCount", nodeAttempts.getOrDefault(spec.id(), 0));
+            node.put("retryCount", Math.max(0, nodeAttempts.getOrDefault(spec.id(), 0) - 1));
+            node.put("elapsedMs", nodeElapsed.get(spec.id()));
             String state = row.state();
             if ("pending".equals(state) && spec.dependsOn().stream().allMatch(id -> "succeeded".equals(states.get(id)))) {
                 state = "ready";
@@ -262,7 +448,7 @@ public class DagTaskService {
         }
         response.put("nodes", nodes);
         List<Map<String, Object>> attempts = new ArrayList<>();
-        for (DagStateStore.AttemptRow attempt : store.attempts(taskId)) {
+        for (DagStateStore.AttemptRow attempt : attemptRows) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("attemptId", attempt.attemptId());
             item.put("nodeId", attempt.nodeId());
@@ -271,10 +457,27 @@ public class DagTaskService {
             item.put("status", attempt.status());
             item.put("startedAt", attempt.startedAt());
             item.put("endedAt", attempt.endedAt());
+            Long durationMs = null;
+            if (attempt.startedAt() != null && attempt.endedAt() != null) {
+                try {
+                    durationMs = java.time.Duration.between(Instant.parse(attempt.startedAt()), Instant.parse(attempt.endedAt())).toMillis();
+                } catch (Exception ignored) {
+                    durationMs = null;
+                }
+            }
+            item.put("durationMs", durationMs);
+            item.put("result", attempt.resultJson() == null ? null : readJson(attempt.resultJson()));
             item.put("error", attempt.errorJson() == null ? null : readJson(attempt.errorJson()));
             attempts.add(item);
         }
         response.put("attempts", attempts);
+        long retryCount = nodeAttempts.values().stream().mapToLong(count -> Math.max(0, count - 1)).sum();
+        response.put("retryCount", retryCount);
+        response.put("metrics", Map.of(
+                "attempts", attemptRows.size(),
+                "retries", retryCount,
+                "runningNodes", rows.stream().filter(row -> "running".equals(row.state())).count(),
+                "retryWaitingNodes", rows.stream().filter(row -> "retry_wait".equals(row.state())).count()));
         return response;
     }
 
@@ -310,9 +513,22 @@ public class DagTaskService {
             } else {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_INVALID", "未知节点kind: " + kind);
             }
+            if (node.maxAttempts() != null && (node.maxAttempts() < 1 || node.maxAttempts() > 20)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_INVALID", "maxAttempts必须在1..20: " + node.id());
+            }
+            if (node.retryBackoffMs() != null && (node.retryBackoffMs() < 0 || node.retryBackoffMs() > 60000)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_INVALID", "retryBackoffMs必须在0..60000: " + node.id());
+            }
+            if (node.retryBackoffMaxMs() != null && (node.retryBackoffMaxMs() < 0 || node.retryBackoffMaxMs() > 600000)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_INVALID", "retryBackoffMaxMs必须在0..600000: " + node.id());
+            }
         }
         for (DagNodeSpec node : nodes) {
+            Set<String> seenDependencies = new HashSet<>();
             for (String dependency : node.dependsOn()) {
+                if (!seenDependencies.add(dependency)) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_INVALID", "节点依赖重复: " + node.id() + " -> " + dependency);
+                }
                 if (node.id().equals(dependency)) {
                     throw new ApiException(HttpStatus.BAD_REQUEST, "DAG_CYCLE", "节点不能依赖自己: " + node.id());
                 }
@@ -362,33 +578,80 @@ public class DagTaskService {
                     if (task == null || TERMINAL.contains(task.status())) {
                         return;
                     }
+                    if ("canceling".equals(task.status())) {
+                        List<DagStateStore.NodeRow> cancelRows = store.nodesForPlan(handle.taskId, task.planId());
+                        boolean queuedLeft = cancelRows.stream().anyMatch(row -> "pending".equals(row.state()) || "retry_wait".equals(row.state()));
+                        if (queuedLeft) {
+                            // A task recovered mid-cancel or a late manual reset must
+                            // not leave unstarted nodes behind when the task ends.
+                            store.requestCancel(handle.taskId, handle.cancelReason);
+                            cancelRows = store.nodesForPlan(handle.taskId, task.planId());
+                        }
+                        boolean anyRunning = cancelRows.stream().anyMatch(row -> "running".equals(row.state()));
+                        if (!anyRunning && handle.nodeThreads.isEmpty()) {
+                            finishCanceled(handle, task, cancelRows);
+                            return;
+                        }
+                        handle.lock.wait(500);
+                        continue;
+                    }
                     if ("created".equals(task.status())) {
                         store.markRunning(handle.taskId);
                     }
                     List<DagStateStore.NodeRow> rows = store.nodesForPlan(handle.taskId, task.planId());
                     Map<String, String> states = new LinkedHashMap<>();
                     for (DagStateStore.NodeRow row : rows) {
-                        states.put(row.spec().id(), row.state());
+                        states.put(row.spec().id(), row.state() == null ? "pending" : row.state());
+                    }
+                    Map<String, Integer> attemptNumbers = new LinkedHashMap<>();
+                    for (DagStateStore.AttemptRow attempt : store.attempts(handle.taskId)) {
+                        attemptNumbers.merge(attempt.nodeId(), 1, Integer::sum);
                     }
                     long running = states.values().stream().filter("running"::equals).count();
                     int launched = 0;
+                    long nowMs = System.currentTimeMillis();
+                    long nextRetryMs = Long.MAX_VALUE;
                     for (DagStateStore.NodeRow row : rows) {
-                        if (running >= task.maxParallelism()) {
-                            break;
-                        }
                         DagNodeSpec spec = row.spec();
-                        if (!"pending".equals(row.state()) || !spec.dependsOn().stream().allMatch(id -> "succeeded".equals(states.get(id)))) {
+                        if (running >= task.maxParallelism()) {
                             continue;
                         }
-                        long prior = store.attempts(handle.taskId).stream().filter(a -> a.nodeId().equals(spec.id())).count();
+                        boolean dependenciesSucceeded = spec.dependsOn().stream().allMatch(id -> "succeeded".equals(states.get(id)));
+                        if (!dependenciesSucceeded) {
+                            continue;
+                        }
+                        String state = row.state() == null ? "pending" : row.state();
+                        if (!"pending".equals(state) && !"retry_wait".equals(state)) {
+                            continue;
+                        }
+                        if ("retry_wait".equals(state)) {
+                            long dueMs = parseEpochMillis(row.nextAttemptAt());
+                            if (dueMs > nowMs) {
+                                nextRetryMs = Math.min(nextRetryMs, dueMs);
+                                continue;
+                            }
+                        }
+                        int attemptNo = attemptNumbers.getOrDefault(spec.id(), 0) + 1;
                         String attemptId = "att-" + UUID.randomUUID();
-                        store.startAttempt(handle.taskId, task.planId(), spec, attemptId, (int) prior + 1);
+                        store.startAttempt(handle.taskId, task.planId(), spec, attemptId, attemptNo);
+                        attemptNumbers.put(spec.id(), attemptNo);
                         states.put(spec.id(), "running");
                         running++;
                         launched++;
-                        executor.submit(() -> executeNode(handle, task.planId(), task.revision(), spec, attemptId));
+                        Thread nodeThread = Thread.ofVirtual().name("aether-dag-node-" + spec.id() + "-", 0)
+                                .unstarted(() -> executeNode(handle, task.planId(), task.revision(), spec, attemptId, attemptNo));
+                        handle.nodeThreads.put(attemptId, nodeThread);
+                        nodeThread.start();
                     }
                     if (running == 0 && launched == 0) {
+                        boolean retryWaiting = rows.stream().anyMatch(row -> "retry_wait".equals(row.state())
+                                && row.spec().dependsOn().stream().allMatch(id -> "succeeded".equals(states.get(id))));
+                        if (retryWaiting) {
+                            long waitMs = nextRetryMs == Long.MAX_VALUE ? 1000
+                                    : Math.max(25, Math.min(1000, nextRetryMs - System.currentTimeMillis()));
+                            handle.lock.wait(waitMs);
+                            continue;
+                        }
                         boolean allSucceeded = !rows.isEmpty() && rows.stream().allMatch(row -> "succeeded".equals(row.state()));
                         if (allSucceeded) {
                             store.finishTask(handle.taskId, "succeeded", null);
@@ -405,7 +668,9 @@ public class DagTaskService {
                         }
                         return;
                     }
-                    handle.lock.wait(1000);
+                    long waitMs = running >= task.maxParallelism() || nextRetryMs == Long.MAX_VALUE
+                            ? 1000 : Math.max(25, Math.min(1000, nextRetryMs - System.currentTimeMillis()));
+                    handle.lock.wait(waitMs);
                 }
             }
         } catch (InterruptedException exception) {
@@ -428,7 +693,39 @@ public class DagTaskService {
         }
     }
 
-    private void executeNode(TaskHandle handle, String planId, int planRevision, DagNodeSpec spec, String attemptId) {
+    private void finishCanceled(TaskHandle handle, DagStateStore.TaskRow task, List<DagStateStore.NodeRow> rows) throws Exception {
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        List<String> unknownNodes = new ArrayList<>();
+        for (DagStateStore.NodeRow row : rows) {
+            if (!"succeeded".equals(row.state())) {
+                nodes.add(Map.of("nodeId", row.spec().id(), "status", String.valueOf(row.state())));
+            }
+            if ("unknown".equals(row.state())) {
+                unknownNodes.add(row.spec().id());
+            }
+        }
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", "TASK_CANCELED");
+        error.put("message", "任务已按请求取消");
+        error.put("reason", handle.cancelReason);
+        error.put("nodes", nodes);
+        error.put("unknownNodes", unknownNodes);
+        store.finishTask(task.taskId(), "canceled", mapper.writeValueAsString(error));
+        log.info("dag.task.canceled taskId={} revision={} unknownNodes={}", task.taskId(), task.revision(), unknownNodes);
+    }
+
+    private static long parseEpochMillis(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return Long.MAX_VALUE;
+        }
+        try {
+            return Instant.parse(iso).toEpochMilli();
+        } catch (Exception exception) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private void executeNode(TaskHandle handle, String planId, int planRevision, DagNodeSpec spec, String attemptId, int attemptNo) {
         String attemptStatus = "failed";
         String nodeStatus = "failed";
         String resultJson = null;
@@ -534,12 +831,32 @@ public class DagTaskService {
             errorJson = errorJson("NODE_EXECUTION_FAILED", throwable.getClass().getSimpleName() + ": " + throwable.getMessage());
             payloadJson = mapper.writeValueAsString(Map.of("nodeId", spec.id(), "attemptId", attemptId, "status", nodeStatus));
         } finally {
-            if (errorJson == null && nodeStatus == "failed") {
+            if (errorJson == null && "failed".equals(nodeStatus)) {
                 errorJson = errorJson("NODE_EXECUTION_FAILED", "node failed without structured error");
             }
+            boolean retryScheduled = false;
+            String retryNextAt = null;
+            long retryDelay = 0;
             if (!skipFinish) {
                 synchronized (handle.lock) {
-                    store.finishAttempt(handle.taskId, spec.id(), attemptId, attemptStatus, nodeStatus, resultJson, errorJson, payloadJson);
+                    handle.nodeThreads.remove(attemptId);
+                    if (!handle.cancelRequested && !"canceled".equals(nodeStatus) && !"succeeded".equals(nodeStatus)) {
+                        boolean safe = safeNode(spec);
+                        boolean retryUnsafe = Boolean.TRUE.equals(spec.retryUnsafe());
+                        boolean statusRetryable = "failed".equals(nodeStatus) || "unknown".equals(nodeStatus);
+                        int maxAttempts = maxAttempts(spec);
+                        if ((safe || retryUnsafe) && statusRetryable && attemptNo < maxAttempts) {
+                            retryDelay = retryDelayMs(spec, attemptNo);
+                            retryNextAt = Instant.now().plusMillis(retryDelay).toString();
+                            store.scheduleRetry(handle.taskId, spec.id(), attemptId, attemptStatus, resultJson, errorJson,
+                                    retryNextAt, attemptNo, maxAttempts, retryDelay);
+                            retryScheduled = true;
+                        } else {
+                            store.finishAttempt(handle.taskId, spec.id(), attemptId, attemptStatus, nodeStatus, resultJson, errorJson, payloadJson);
+                        }
+                    } else {
+                        store.finishAttempt(handle.taskId, spec.id(), attemptId, attemptStatus, nodeStatus, resultJson, errorJson, payloadJson);
+                    }
                     handle.lock.notifyAll();
                 }
                 Map<String, Object> completedPayload = new LinkedHashMap<>();
@@ -551,11 +868,22 @@ public class DagTaskService {
                 if (eventErrorCode != null) {
                     completedPayload.put("errorCode", eventErrorCode);
                 }
+                if (retryScheduled) {
+                    completedPayload.put("retryScheduled", true);
+                    completedPayload.put("retryAttemptNo", attemptNo + 1);
+                    completedPayload.put("nextAttemptAt", retryNextAt);
+                    completedPayload.put("retryDelayMs", retryDelay);
+                }
                 executionEvents.publish(new ExecutionEventDraft(
                         ExecutionEventDraft.id("dag-attempt", attemptId, "completed"), "dag.attempt.completed",
                         System.currentTimeMillis(), "core.dag", "AetherEvolve", null, handle.taskId, planId,
                         planRevision, spec.id(), attemptId, null, toolCallIdForEvent, handle.taskId, terminalCausation,
                         nodeStatus, completedPayload, null));
+            } else {
+                synchronized (handle.lock) {
+                    handle.nodeThreads.remove(attemptId);
+                    handle.lock.notifyAll();
+                }
             }
         }
     }
@@ -573,18 +901,110 @@ public class DagTaskService {
     }
 
     public boolean safeToRetry(DagStateStore.NodeRow row) {
-        if ("delay".equals(row.spec().kind())) {
+        return safeNode(row.spec());
+    }
+
+    private boolean safeNode(DagNodeSpec spec) {
+        if ("delay".equals(spec.kind())) {
             return true;
         }
-        if ("tool".equals(row.spec().kind())) {
-            ToolRegistry.Entry entry = registry.find(row.spec().toolName());
-            if (entry == null) {
-                return false;
-            }
-            ToolKind kind = entry.provider().descriptor().kind();
+        if ("tool".equals(spec.kind())) {
+            ToolKind kind = toolKind(spec.toolName());
             return kind == ToolKind.read || kind == ToolKind.ensure;
         }
         return false;
+    }
+
+    private ToolKind toolKind(String toolName) {
+        if (toolName == null || toolName.isBlank()) {
+            return null;
+        }
+        ToolRegistry.Entry entry = registry.find(toolName);
+        return entry == null ? null : entry.provider().descriptor().kind();
+    }
+
+    private boolean isSideEffect(String toolName) {
+        return toolKind(toolName) == ToolKind.sideEffect;
+    }
+
+    /** Null policy fields use the documented defaults; explicit values win. */
+    private int maxAttempts(DagNodeSpec spec) {
+        if (spec.maxAttempts() != null) {
+            return spec.maxAttempts();
+        }
+        if (safeNode(spec)) {
+            return DEFAULT_SAFE_MAX_ATTEMPTS;
+        }
+        return Boolean.TRUE.equals(spec.retryUnsafe()) ? 2 : 1;
+    }
+
+    private long backoffBaseMs(DagNodeSpec spec) {
+        return spec.retryBackoffMs() == null ? DEFAULT_RETRY_BACKOFF_MS : spec.retryBackoffMs();
+    }
+
+    private long backoffMaxMs(DagNodeSpec spec) {
+        return spec.retryBackoffMaxMs() == null ? DEFAULT_RETRY_BACKOFF_MAX_MS : spec.retryBackoffMaxMs();
+    }
+
+    private long retryDelayMs(DagNodeSpec spec, int attemptNo) {
+        long base = backoffBaseMs(spec);
+        long max = backoffMaxMs(spec);
+        if (base <= 0 || max <= 0) {
+            return 0;
+        }
+        int exponent = Math.min(20, Math.max(0, attemptNo - 1));
+        long factor = 1L << exponent;
+        if (base > max / factor) {
+            return max;
+        }
+        return Math.min(max, base * factor);
+    }
+
+    private void verifyCheckpoint(DagStateStore.TaskRow task) {
+        DagStateStore.CheckpointRow checkpoint = store.latestCheckpoint(task.taskId());
+        if (checkpoint == null) {
+            store.recordRecoveryEvent(task.taskId(), "task.checkpoint_missing", "{}");
+            return;
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("checkpointId", checkpoint.checkpointId());
+        detail.put("eventSeq", checkpoint.eventSeq());
+        boolean valid = true;
+        List<String> mismatched = new ArrayList<>();
+        try {
+            var root = mapper.readTree(checkpoint.stateJson());
+            if (!task.taskId().equals(root.path("taskId").asText())
+                    || !task.planId().equals(root.path("planId").asText())
+                    || task.revision() != root.path("revision").asInt()) {
+                valid = false;
+            }
+            Map<String, String> snapshot = new LinkedHashMap<>();
+            for (var node : root.path("nodes")) {
+                snapshot.put(node.path("nodeId").asText(), node.path("status").asText(null));
+            }
+            for (DagStateStore.NodeRow row : store.nodesForPlan(task.taskId(), task.planId())) {
+                if (!java.util.Objects.equals(snapshot.get(row.spec().id()), row.state())) {
+                    mismatched.add(row.spec().id());
+                }
+            }
+            valid = valid && mismatched.isEmpty();
+        } catch (Exception exception) {
+            valid = false;
+        }
+        detail.put("valid", valid);
+        detail.put("mismatchedNodes", mismatched);
+        try {
+            String payload = mapper.writeValueAsString(detail);
+            if (valid) {
+                store.recordRecoveryEvent(task.taskId(), "task.checkpoint_verified", payload);
+            } else {
+                store.recordRecoveryEvent(task.taskId(), "task.checkpoint_mismatch", payload);
+                store.rebuildCheckpoint(task.taskId());
+                log.warn("dag.recovery.checkpoint_mismatch taskId={} mismatchedNodes={}", task.taskId(), mismatched);
+            }
+        } catch (Exception exception) {
+            log.warn("dag.recovery.checkpoint_verify_failed taskId={} reason={}", task.taskId(), exception.toString());
+        }
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -592,13 +1012,26 @@ public class DagTaskService {
         for (DagStateStore.TaskRow task : store.recoverableTasks()) {
             TaskHandle handle = handles.computeIfAbsent(task.taskId(), TaskHandle::new);
             synchronized (handle.lock) {
+                List<String> repaired = store.repairMissingNodeStatesFromCheckpoint(task.taskId());
+                if (!repaired.isEmpty()) {
+                    log.warn("dag.recovery.repaired_from_checkpoint taskId={} nodes={}", task.taskId(), repaired);
+                }
+                verifyCheckpoint(task);
                 List<String> interrupted = store.markInterruptedAttemptsUnknown(task.taskId());
                 if (!interrupted.isEmpty()) {
                     List<DagStateStore.NodeRow> rows = store.nodesForPlan(task.taskId(), task.planId());
+                    Map<String, Integer> attemptNumbers = new LinkedHashMap<>();
+                    for (DagStateStore.AttemptRow attempt : store.attempts(task.taskId())) {
+                        attemptNumbers.merge(attempt.nodeId(), 1, Integer::sum);
+                    }
                     for (String nodeId : interrupted) {
                         rows.stream().filter(row -> row.spec().id().equals(nodeId)).findFirst().ifPresent(row -> {
-                            if (safeToRetry(row)) {
+                            boolean budgetLeft = attemptNumbers.getOrDefault(nodeId, 0) < maxAttempts(row.spec());
+                            if (!"canceling".equals(task.status()) && safeToRetry(row) && budgetLeft) {
                                 store.resetNodePendingAfterRecovery(task.taskId(), nodeId);
+                            } else if (!"canceling".equals(task.status()) && safeToRetry(row)) {
+                                log.warn("dag.recovery.retry_budget_exhausted taskId={} nodeId={} attempts={} maxAttempts={}",
+                                        task.taskId(), nodeId, attemptNumbers.getOrDefault(nodeId, 0), maxAttempts(row.spec()));
                             }
                         });
                     }
@@ -612,6 +1045,11 @@ public class DagTaskService {
     @PreDestroy
     public void shutdown() {
         stopping = true;
+        for (TaskHandle handle : handles.values()) {
+            synchronized (handle.lock) {
+                interruptNodeThreads(handle);
+            }
+        }
         executor.shutdownNow();
     }
 
@@ -619,6 +1057,9 @@ public class DagTaskService {
         private final String taskId;
         private final Object lock = new Object();
         private final AtomicBoolean loopActive = new AtomicBoolean(false);
+        private final Map<String, Thread> nodeThreads = new LinkedHashMap<>();
+        private volatile boolean cancelRequested;
+        private volatile String cancelReason;
 
         private TaskHandle(String taskId) {
             this.taskId = taskId;

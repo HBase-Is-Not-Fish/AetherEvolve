@@ -18,6 +18,9 @@
   "models": {
     "title": "模型"
   },
+  "observability": {
+    "title": "执行观测"
+  },
   "system": {
     "title": "系统",
     "update": "更新中心"
